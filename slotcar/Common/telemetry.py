@@ -85,7 +85,9 @@ class Telemetry:
                     self._t_ack = time.ticks_ms()
                 elif kind == b"MSRC":
                     try:
-                        self._on_command(msg[4:].decode(), time.ticks_ms())
+                        reply = self._on_command(msg[4:].decode(), time.ticks_ms())
+                        if reply:
+                            self.reply(reply)
                     except ValueError:
                         pass
                 elif kind == b"MSRU":

@@ -52,7 +52,7 @@ try {
                 try { Send-Text $res "data: BRIDGE:$Port`n`n"; $stream = $res; Write-Host "Dashboard connected" } catch { $stream = $null }
             } elseif ($path -eq "/send") {
                 $c = $ctx.Request.QueryString["c"]
-                if (($ctx.Request.Headers["X-MSR"] -eq "1") -and ($c -cmatch '^(STOP|AUTO|LIMP|TRAIN|LEARN|RACE|K|LZ|(T|LP|AM|LB|LC):[0-9.]{1,6}|U:[A-Za-z0-9+/=]{4,220})$')) { $sp.Write($c + "`n"); $msg = "ok" } else { $msg = "bad command"; $res.StatusCode = 400 }
+                if (($ctx.Request.Headers["X-MSR"] -eq "1") -and ($c -cmatch '^(STOP|AUTO|LIMP|TRAIN|LEARN|RACE|K|LZ|(T|LP|AM|LB|LC):[0-9.]{1,6}|LS:[0-7]:(100|[1-9]?[0-9])|U:[A-Za-z0-9+/=]{4,220})$')) { $sp.Write($c + "`n"); $msg = "ok" } else { $msg = "bad command"; $res.StatusCode = 400 }
                 try { Send-Text $res $msg; $res.Close() } catch {}
             } else {
                 try { Send-Text $res "MSR serial bridge on $Port. The dashboard reads /stream."; $res.Close() } catch {}

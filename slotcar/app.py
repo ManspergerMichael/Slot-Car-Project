@@ -125,6 +125,17 @@ def _main(start_mode=None, note=""):
     save = [False]
 
     def on_command(text, now):
+        if text[:3] == "LS:":
+            section = percent = -1
+            try:
+                parts = text.split(":")
+                if len(parts) != 3:
+                    raise ValueError("invalid section throttle")
+                section, percent = int(parts[1]), int(parts[2])
+                learner.set_section_throttle(section, percent / 100.0, controller.throttle_cap)
+            except ValueError as error:
+                return {"op": "LS", "ok": 0, "s": section, "v": percent, "err": str(error)[:40]}
+            return {"op": "LS", "ok": 1, "s": section, "v": percent}
         if text[:3] in ("LB:", "LC:") or text == "LZ":
             if text == "LZ":
                 learner.reset()
@@ -235,7 +246,8 @@ def _main(start_mode=None, note=""):
             done = tracker.update(dt, rate, sample["new_landmark"])
             if done and done["clean"]:
                 learner.lap(True, modes.effective == "learn")
-            requested = modes.request(min(1.0, auto), fault, time.ticks_ms(), learner.throttle(tracker.trusted()))
+            requested = modes.request(min(1.0, auto), fault, time.ticks_ms(),
+                                      learner.throttle(tracker.trusted(), modes.limp_power))
             control = controller.update((t - start) * 1000, sample, requested, modes.effective == "limp")
             crashed = control["state"] == CRASH
             if learner.watch(dt, section, rate, side, crashed, modes.effective == "learn"):
@@ -273,6 +285,7 @@ def _main(start_mode=None, note=""):
             extra["pos"] = SECTIONS[tracker.section] if tracker.known else "?"
             extra["lap"] = tracker.laps
             extra["tr"] = [int(100 * x + 0.5) for x in learner.value]
+            extra["mx"] = [int(100 * controller.throttle_cap) for _ in learner.value]
             extra["ml"] = slowest
             extra["lz"] = learner.ceiling
             extra["ev"] = learner.events

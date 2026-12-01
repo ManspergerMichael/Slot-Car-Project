@@ -79,6 +79,14 @@
     <div class="row"><span>Where the car thinks it is / laps tracked</span><span id="lnPos">-</span></div>
     <div class="row"><span>Learning: start at / never above</span><span>
       <input id="lnBase" type="number" min="0" max="100" step="1" value="65"> % <button id="btnLb">Set</button> &nbsp; <input id="lnCeil" type="number" min="0" max="100" step="1" value="72"> % <button id="btnLc">Set</button> &nbsp; <button id="btnLz">Forget all</button></span></div>
+    <div class="row"><span>Edit learned throttle</span><span>
+      <select id="lnSection">
+        <option value="0">S2</option><option value="1">S3</option><option value="2">S4</option><option value="3">S5</option>
+        <option value="4">S6</option><option value="5">S7a</option><option value="6">S7b</option><option value="7">S8</option>
+      </select>
+      <input id="lnThrottle" type="number" min="0" max="100" step="1" value="65"> %
+      <button id="btnLnSet">Set</button> <span id="lnThrottleMax" class="note">waiting for car</span></span></div>
+    <div class="note">Edits take effect immediately and are saved when the car stops. Values can go up to the configured safety cap; live sensor checks may still lower applied throttle.</div>
     <div class="row"><span>Car state / throttle being applied / safety cap</span><span id="thrCar">-</span></div>
     <div class="row"><span>Why limp</span><span id="limpWhy">-</span></div>
     <div class="row"><span>Drive assist: nose-up / vibration / stall rescue</span><span id="thrAssist">-</span></div>
@@ -499,11 +507,25 @@ function startTraining() {
 }
 function bump(n) { $("thrSlider").value = Math.max(0, thrValue() + n); showThr(); }
 let lastEv = 0;
+let learnedValues = null, safetyCaps = null, pendingSectionEdit = null, sectionThrottleDirty = false;
+function updateLearnEditor(force = false) {
+  if (!learnedValues || !safetyCaps) return;
+  const section = Number($("lnSection").value);
+  $("lnThrottle").max = safetyCaps[section];
+  $("lnThrottleMax").textContent = "safety cap " + safetyCaps[section] + " %";
+  if (force || !sectionThrottleDirty) $("lnThrottle").value = learnedValues[section];
+}
 function onExtra(s) {
   car.pitch = s.as ? s.as.pitch : undefined;
   if (s.as) $("thrAssist").innerHTML = fmt(s.as.pitch, 1) + "\u00b0 " + (s.as.climb ? tag("CLIMB", "warn") : s.as.hold ? tag("NO SPEED-UP", "warn") : "") + " / " +
     (s.as.quiet ? tag("NO VIBRATION", "off") : tag("MOVING", "ok")) + " / " + (s.as.rescue > 0 ? tag("RESCUE +" + Math.round(s.as.rescue * 100) + "%", "warn") : "none");
-  if (s.tr) { $("lnVals").textContent = s.tr.join("  ") + " %   (limit " + Math.round(s.lz * 100) + " %)"; $("lnPos").textContent = s.pos + " / " + s.lap; }
+  if (s.tr && s.mx) {
+    learnedValues = s.tr;
+    safetyCaps = s.mx;
+    $("lnVals").textContent = s.tr.join("  ") + " %   (limit " + Math.round(s.lz * 100) + " %)";
+    $("lnPos").textContent = s.pos + " / " + s.lap;
+    updateLearnEditor();
+  }
   if (s.ev > lastEv) log("Learning: lowered after a " + s.le + " (" + s.ev + " so far).");
   lastEv = s.ev;
 }
@@ -532,12 +554,42 @@ function setPower(cmd, id, name) {
   for (let i = 0; i < 3; i++) setTimeout(() => sendCmd(cmd + ":" + (v / 100).toFixed(2)), i * 150);
   log(name + " sent: " + v + " %. Check that the car's value changes.");
 }
+function setSectionThrottle() {
+  const section = Number($("lnSection").value);
+  const percent = Number($("lnThrottle").value);
+  if (!linkOpen()) { log("Section throttle NOT SENT: no wireless link."); return; }
+  if (!safetyCaps || !Number.isInteger(percent) || percent < 0 || percent > safetyCaps[section]) {
+    log("Section throttle NOT SENT: enter a whole percentage within the displayed safety cap.");
+    return;
+  }
+  const pending = { section, percent };
+  pendingSectionEdit = pending;
+  $("btnLnSet").disabled = true;
+  $("lnSection").disabled = true;
+  $("lnThrottle").disabled = true;
+  for (let i = 0; i < 3; i++) setTimeout(() => sendCmd("LS:" + section + ":" + percent), i * 150);
+  setTimeout(() => {
+    if (pendingSectionEdit === pending) {
+      pendingSectionEdit = null;
+      $("btnLnSet").disabled = false;
+      $("lnSection").disabled = false;
+      $("lnThrottle").disabled = false;
+      log("S" + ["2", "3", "4", "5", "6", "7a", "7b", "8"][section] + " throttle was not confirmed by the car.");
+    }
+  }, 1200);
+}
 document.querySelectorAll(".modeBtn").forEach(b => b.onclick = () => askMode(b.dataset.mode));
 // learning needs someone watching: the car stops if this stops arriving for 2 s
 setInterval(() => { if (car.mode === "learn" && linkOpen()) sendCmd("K"); }, 300);
 $("btnLb").onclick = () => { if (confirm("Changing the start value forgets what was learned. Go on?")) setPower("LB", "lnBase", "Learning start"); };
 $("btnLc").onclick = () => setPower("LC", "lnCeil", "Learning limit");
 $("btnLz").onclick = () => { if (linkOpen() && confirm("Forget everything the car has learned?")) for (let i = 0; i < 3; i++) setTimeout(() => sendCmd("LZ"), i * 150); };
+$("lnSection").onchange = () => {
+  sectionThrottleDirty = false;
+  updateLearnEditor(true);
+};
+$("lnThrottle").oninput = () => { sectionThrottleDirty = true; };
+$("btnLnSet").onclick = setSectionThrottle;
 $("btnStop").onclick = () => askMode("STOP");
 $("btnLimp").onclick = () => setPower("LP", "limpSet", "Limp power");
 $("btnAmax").onclick = () => setPower("AM", "amaxSet", "Automatic limit");
@@ -551,7 +603,27 @@ document.addEventListener("keydown", e => { if (e.code === "Space" && !(e.target
 // ---------- radio update ----------
 const CHUNK = 96;
 let upWait = null, upCancel = false, upBusy = false;
-function onUpdateReply(r) { if (upWait) upWait(r); }
+function onUpdateReply(r) {
+  if (r.op === "LS") {
+    const pending = pendingSectionEdit;
+    if (!pending || r.s !== pending.section || r.v !== pending.percent) return;
+    pendingSectionEdit = null;
+    $("btnLnSet").disabled = false;
+    $("lnSection").disabled = false;
+    $("lnThrottle").disabled = false;
+    if (r.ok) {
+      learnedValues[pending.section] = pending.percent;
+      sectionThrottleDirty = false;
+      updateLearnEditor(true);
+      const name = ["S2", "S3", "S4", "S5", "S6", "S7a", "S7b", "S8"][pending.section];
+      log(name + " learned throttle set to " + r.v + "%.");
+    } else {
+      log("Section throttle rejected: " + (r.err || "invalid value") + ".");
+    }
+    return;
+  }
+  if (upWait) upWait(r);
+}
 function b64(bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
 function packet(op, rest = new Uint8Array(0)) { const p = new Uint8Array(1 + rest.length); p[0] = op.charCodeAt(0); p.set(rest, 1); return p; }
 // send one packet and wait for the matching answer, repeating it if nothing comes back

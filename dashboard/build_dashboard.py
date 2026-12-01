@@ -4,7 +4,7 @@ from pathlib import Path
 
 here = Path(__file__).parent
 board = (here / "board_stream.py").read_text(encoding="utf-8")
-rx = (here.parent.parent / "receiver_micropython" / "receiver_stream.py").read_text(encoding="utf-8")
+rx = (here.parent / "receiver" / "receiver_stream.py").read_text(encoding="utf-8")
 for c in (board, rx):
     if "</script" in c.lower():
         raise SystemExit("code must not contain </script")

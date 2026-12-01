@@ -1,8 +1,8 @@
 # MSR Car 1 live sensor dashboard
 
-> **Outdated in parts (30 Nov 2026).** The dashboard now runs wirelessly through the receiver Feather: run `Start_Bridge.bat` (receiver on COM4) and open http://localhost:8766/. It also sends drive modes, limits, STOP and code updates. The Speed panel's wheel encoder, the compass heading and any NTC temperature readout no longer apply: the encoder and thermistor were removed and the magnetometer is not used. The USB stream described below is the old bench method. See `04_Software/README_Modes_and_Updates.md` for current use.
+> **Outdated in parts (30 Nov 2026).** The dashboard now runs wirelessly through the receiver Feather: run `Start_Bridge.bat` (receiver on COM4) and open http://localhost:8766/. It also sends drive modes, limits, STOP and code updates, and can edit learned throttle by track section up to the configured controller safety cap. The Speed panel's wheel encoder, the compass heading and any NTC temperature readout no longer apply: the encoder and thermistor were removed and the magnetometer is not used. The USB stream described below is the old bench method. See `04_Software/README_Modes_and_Updates.md` for current use.
 
-A web page that shows the car's sensors live over the USB cable. Nothing needs installing, and nothing is saved on the car.
+A web page that shows the car's sensors and driving status. Nothing needs installing; learned-throttle edits are saved on the car when it is stopped.
 
 ## Use it
 

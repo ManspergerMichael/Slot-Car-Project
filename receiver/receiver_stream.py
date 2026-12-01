@@ -1,7 +1,7 @@
 # receiver_stream.py - MSR laptop receiver: radio (ESP-NOW) <-> USB serial. Saved as main.py on the receiver.
 # To the laptop:  D: sample   I: car info   S: car status   V: update reply   L: link quality   R: receiver info
 # From the laptop, one line each:
-#   STOP  AUTO  LIMP  TRAIN  LEARN  RACE  K (still watching)  LB:/LC: (learn base/limit)  LZ (forget)  T:0.250 (training throttle)  LP:0.38 (limp power)  AM:0.30 (automatic limit)
+#   STOP  AUTO  LIMP  TRAIN  LEARN  RACE  K (still watching)  LB:/LC: (learn base/limit)  LS:<section>:<percent> (section throttle)  LZ (forget)  T:0.250 (training throttle)  LP:0.38 (limp power)  AM:0.30 (automatic limit)
 #   U:<base64>  one update packet for the car
 # The car only listens to this receiver's radio address.
 
@@ -40,6 +40,10 @@ def forward(line):
     """Check one laptop line and send it to the car."""
     if line[:2] == "U:":
         en.send(CAR_MAC, b"MSRU" + binascii.a2b_base64(line[2:]), False)
+    elif line[:3] == "LS:":
+        parts = line.split(":")
+        if len(parts) == 3 and 0 <= int(parts[1]) < 8 and 0 <= int(parts[2]) <= 100:
+            en.send(CAR_MAC, b"MSRC" + line.encode(), False)
     elif line in WORDS or (line[:2] == "T:" or line[:3] in ("LP:", "AM:", "LB:", "LC:")) and 0.0 <= float(line[line.index(":") + 1:]) <= 1.0:
         en.send(CAR_MAC, b"MSRC" + line.encode(), False)
 

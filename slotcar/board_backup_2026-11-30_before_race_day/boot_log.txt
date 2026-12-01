@@ -1,0 +1,8 @@
+start: reset_cause=2 saved=b''
+start: reset_cause=2 saved=b''
+start: reset_cause=2 saved=b''
+start: reset_cause=1 saved=b''
+start: reset_cause=1 saved=b''
+start: reset_cause=2 saved=b''
+start: reset_cause=1 saved=b''
+start: reset_cause=1 saved=b''

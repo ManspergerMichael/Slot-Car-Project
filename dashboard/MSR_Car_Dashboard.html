@@ -1,0 +1,1310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSR Car Dashboard</title>
+<style>
+  :root {
+    --bg: #0f1a2e; --panel: #17243d; --panel2: #1d2d4b; --line: #2c3f63;
+    --text: #e8edf5; --muted: #9aa8bf; --accent: #6fa8ff;
+    --ok: #3ddc84; --warn: #ffc83d; --bad: #ff5d5d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 16px; background: #0b1424; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0 12px 0 0; letter-spacing: .3px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #2456a6; border-color: #3b6fc4; }
+  button:disabled { opacity: .45; cursor: default; }
+  #conn { margin-left: auto; font-weight: 600; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; padding: 12px 16px 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  .big { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 15px; color: var(--muted); margin-left: 4px; font-weight: 400; }
+  .row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed #24365a; font-variant-numeric: tabular-nums; }
+  .row:last-child { border-bottom: 0; }
+  .row span:first-child { color: var(--muted); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 700; border: 1px solid; }
+  .tag.ok { color: var(--ok); border-color: var(--ok); }
+  .tag.warn { color: var(--warn); border-color: var(--warn); }
+  .tag.bad { color: var(--bad); border-color: var(--bad); }
+  .tag.off { color: var(--muted); border-color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  canvas { width: 100%; display: block; }
+  .bar { height: 14px; background: #0d1628; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin: 6px 0; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .15s; }
+  .wide { grid-column: span 2; }
+  @media (max-width: 680px) { .wide { grid-column: span 1; } }
+  input[type=number] { width: 70px; background: #0d1628; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+  #log { font: 12px/1.35 Consolas, monospace; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; background: #0b1424; border-radius: 6px; padding: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MSR Car 1 &middot; Live Sensors</h1>
+  <button id="btnConnect" class="primary">Connect to car (USB)</button>
+  <button id="btnRadio" class="primary">Connect via receiver (wireless)</button>
+  <button id="btnBridge" title="Use when the port list is empty: run Start_Bridge.bat first">Connect via bridge</button>
+  <button id="btnDisconnect" disabled>Disconnect</button>
+  <button id="btnDemo">Demo (no car)</button>
+  <button id="btnLevel" disabled>Set level</button>
+  <button id="btnYaw" disabled>Zero direction</button>
+  <button id="btnRec" disabled>Start recording</button>
+  <span id="recTimer" class="tag off">NOT RECORDING</span>
+  <span id="conn"><span class="tag off">NOT CONNECTED</span></span>
+</header>
+
+<main>
+  <section class="card wide" id="thrCard">
+    <h2>Drive mode <span id="thrMode"><span class="tag off">UNKNOWN</span></span></h2>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="modeBtn" data-mode="AUTO">AUTOMATIC</button>
+      <button class="modeBtn" data-mode="TRAIN">TRAINING</button>
+      <button class="modeBtn" data-mode="LIMP">LIMP</button>
+      <button class="modeBtn" data-mode="LEARN">LEARN</button>
+      <button class="modeBtn" data-mode="RACE">RACE (learned, locked)</button>
+      <button id="btnStop" style="margin-left:auto;background:#b3261e;border-color:#ff5d5d;font-size:22px;font-weight:700;min-width:150px;padding:14px 18px">STOP</button>
+    </div>
+    <div class="row"><span>Training speed</span><span>
+      <button id="trDown" disabled>- 5 %</button> <button id="trUp" disabled>+ 5 %</button>
+      <b id="thrVal">0 %</b> &nbsp; max <input id="thrMax" type="number" min="5" max="100" step="5" value="30"> %</span></div>
+    <input id="thrSlider" type="range" min="0" max="30" step="1" value="0" disabled style="width:100%">
+    <div class="row"><span>Limp power (car / set)</span><span><span id="limpCar">-</span> &nbsp;<input id="limpSet" type="number" min="0" max="100" step="1" value="30"> % <button id="btnLimp">Set</button></span></div>
+    <div class="row"><span>Automatic limit (car / set)</span><span><span id="amaxCar">-</span> &nbsp;<input id="amaxSet" type="number" min="0" max="100" step="5" value="30"> % <button id="btnAmax">Set</button></span></div>
+    <div class="row"><span>Set limp and automatic to the same</span><span><input id="bothSet" type="number" min="0" max="100" step="1" value="30"> % <button id="btnBoth">Set both</button></span></div>
+    <div class="row"><span>Learned throttle S2 S3 S4 S5 S6 S7a S7b S8</span><span id="lnVals">-</span></div>
+    <div class="row"><span>Where the car thinks it is / laps tracked</span><span id="lnPos">-</span></div>
+    <div class="row"><span>Learning: start at / never above</span><span>
+      <input id="lnBase" type="number" min="0" max="100" step="1" value="65"> % <button id="btnLb">Set</button> &nbsp; <input id="lnCeil" type="number" min="0" max="100" step="1" value="72"> % <button id="btnLc">Set</button> &nbsp; <button id="btnLz">Forget all</button></span></div>
+    <div class="row"><span>Car state / throttle being applied / safety cap</span><span id="thrCar">-</span></div>
+    <div class="row"><span>Why limp</span><span id="limpWhy">-</span></div>
+    <div class="row"><span>Drive assist: nose-up / vibration / stall rescue</span><span id="thrAssist">-</span></div>
+    <div class="note"><b>STOP</b> (or the Space bar) is kept being sent until the car confirms it. If it isn't confirmed, cut track power. <b>Training</b> starts at 0 and stops by itself if the link is lost for 0.6 s; keep this tab in front. <b>Limp and automatic keep running without the laptop.</b> The car goes into limp by itself for an IMU or ToF fault, a low battery, or an update.</div>
+  </section>
+
+  <section class="card wide">
+    <h2>Update the car by radio <span id="upTag"></span></h2>
+    <div class="row"><span>Files: app.py and any files from the Common folder</span><span><input id="upFiles" type="file" multiple accept=".py"></span></div>
+    <div class="row"><span><button id="btnUp">Send update</button> <button id="btnUpStop" disabled>Cancel</button></span><span id="upMsg">-</span></div>
+    <div class="bar"><div id="upBar"></div></div>
+    <div class="note">The car drives in limp while the files arrive, then <b>brakes and restarts for about 5 seconds</b> to use them, and comes back in limp. If the new code crashes, the car puts the old code back. Keep the car still for the restart if you can: the gyro calibrates then.</div>
+  </section>
+
+  <section class="card">
+    <h2>Link <span id="linkTag"></span></h2>
+    <div class="row"><span>Connection</span><span id="lkMode">-</span></div>
+    <div class="row"><span>Signal (RSSI)</span><span id="lkRssi">-</span></div>
+    <div class="row"><span>Packets / s</span><span id="lkPps">-</span></div>
+    <div class="row"><span>Lost packets (last 1 s)</span><span id="lkLost">-</span></div>
+    <div class="row"><span>Car radio address</span><span id="lkCar">-</span></div>
+    <div class="row"><span>Receiver radio address</span><span id="lkRx">-</span></div>
+    <div class="note">Signal: above -67 dBm strong, -67 to -80 OK, below -80 weak.</div>
+  </section>
+
+  <section class="card">
+    <h2>Status <span id="rate" class="note"></span></h2>
+    <div class="row"><span>Motion sensor (ICM-20948)</span><span id="stImu">-</span></div>
+    <div class="row"><span>Distance sensor (VL53L4CD)</span><span id="stTof">-</span></div>
+    <div class="row"><span>Battery gauge (MAX17048)</span><span id="stGauge">-</span></div>
+    <div class="row"><span>microSD card</span><span id="stSd">-</span></div>
+    <div class="row"><span>I2C devices</span><span id="stI2c">-</span></div>
+    <div class="row"><span>Motor</span><span id="stMotor">-</span></div>
+    <div class="row"><span>User button (SW38)</span><span id="stBtn">-</span></div>
+    <div class="row"><span>Free memory</span><span id="stMem">-</span></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Laps</h2>
+    <div style="text-align:center">
+      <div id="lapBig" style="font-size:64px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums">0</div>
+      <div class="note" id="lapNow">this lap -</div>
+    </div>
+    <div class="row"><span>Last lap / best lap</span><span id="lapLastBest">- / -</span></div>
+    <div class="row"><span>Markers counted by the car (bar + overpass)</span><span id="mkCar">-</span></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Inclinometer <span id="tiltTag"></span></h2>
+    <canvas id="incl" height="200"></canvas>
+    <div class="row"><span>Pitch (nose up +)</span><span id="pitch">-</span></div>
+    <div class="row"><span>Roll (right side down +)</span><span id="roll">-</span></div>
+    <div class="row"><span>Flip if backwards</span><span>
+      <label><input type="checkbox" id="flipPitch"> pitch</label>&nbsp;
+      <label><input type="checkbox" id="flipRoll"> roll</label>&nbsp;
+      <label><input type="checkbox" id="flipYaw"> direction</label></span></div>
+    <div class="note">Put the car flat and press <b>Set level</b> to zero these. Under 15&deg; OK, 15 to 30&deg; CAUTION, over 30&deg; DANGER.</div>
+  </section>
+
+  <section class="card">
+    <h2>Direction <span class="note">gyro</span></h2>
+    <canvas id="compass" height="170"></canvas>
+    <div class="row"><span>Turned since zero (gyro)</span><span id="yaw">-</span></div>
+    <div class="row"><span>Turn rate</span><span id="yawRate">-</span></div>
+    <div class="row"><span>Gyro drift correction</span><span id="gyroFix">-</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Distance (ToF) <span id="tofTag"></span></h2>
+    <div class="big" id="tof">-<span class="unit">mm</span></div>
+    <div class="bar"><div id="tofBar"></div></div>
+    <div class="row"><span>Range status</span><span id="tofSt">-</span></div>
+    <div class="row"><span>Lap bar threshold</span><span><input id="tofThresh" type="number" step="10" value="300"> mm</span></div>
+    <div class="row"><span>ToF detections (bar + overpass)</span><span id="laps">0</span></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Battery <span id="battTag"></span></h2>
+    <canvas id="battGauge" height="170"></canvas>
+    <div class="row"><span>Cell voltage (gauge)</span><span id="cellV">-</span></div>
+    <div class="row"><span>Battery pin voltage (divider)</span><span id="battV">-</span></div>
+    <div class="row"><span>Charge rate</span><span id="crate">-</span></div>
+    <div class="row"><span>Time left</span><span id="tleft">-</span></div>
+    <div class="note">Time left uses how fast the charge % has dropped over the last 10 minutes (the gauge's own rate until there's enough history). It needs a few minutes on battery to settle.</div>
+  </section>
+
+  <section class="card">
+    <h2>Track &amp; motor</h2>
+    <div class="row"><span>Track voltage (J1)</span><span id="trackV">-</span></div>
+    <div class="row"><span>Track power</span><span id="trackTag">-</span></div>
+    <div class="note">Track volts under about 1 V means no 12 V (the meter can't read below 0.15 V at the pin).</div>
+  </section>
+
+  <section class="card">
+    <h2>Acceleration <span class="note">g</span></h2>
+    <div class="row"><span>Forward / back (X)</span><span id="ax">-</span></div>
+    <div class="row"><span>Side to side (Y)</span><span id="ay">-</span></div>
+    <div class="row"><span>Up / down (Z)</span><span id="az">-</span></div>
+    <div class="row"><span>Lateral g peak (10 s)</span><span id="latPeak">-</span></div>
+  </section>
+
+  <section class="card wide">
+    <h2>Track position (estimate) <span id="mapTag"></span></h2>
+    <svg id="trackMap" viewBox="40 130 1250 840" style="width:100%;height:auto;display:block"></svg>
+    <div class="row"><span>Section</span><span id="mapSec">-</span></div>
+    <div class="row"><span>Laps (lap bar)</span><span id="mapLaps">0</span></div>
+    <div class="row"><span>Current lap / last lap</span><span id="mapTimes">-</span></div>
+    <div class="note">Estimated from the gyro turn angle since the last lap bar, plus the ToF bar and overpass. Straights are timed from the previous lap. It is approximate, and it resets each lap at the bar. If the dot runs the wrong way around the loops, tick <b>Flip direction</b> in the Inclinometer panel.</div>
+  </section>
+
+  <section class="card wide">
+    <h2>History (last 30 s)</h2>
+    <canvas id="chart" height="190"></canvas>
+    <div class="note">Blue solid: ToF distance (0 to 1300 mm). Yellow dashed: turn rate (&plusmn;200 &deg;/s). White dotted: side g (&plusmn;2 g).</div>
+  </section>
+
+  <section class="card wide">
+    <h2>Connection log</h2>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script id="boardCode" type="text/plain">
+# board_stream.py - MSR Car 1 sensor stream for the laptop dashboard.
+# The dashboard pastes this into the car's MicroPython REPL and runs it in RAM.
+# Nothing is written to the car's flash. Press reset (or Ctrl-C) to stop it.
+# Motor driver inputs are held low (coast) the whole time.
+import time, math, json, gc, struct
+
+from machine import Pin, I2C, ADC
+
+IN1 = Pin(27, Pin.OUT, value=0)            # DRV8871 IN1, held low
+IN2 = Pin(33, Pin.OUT, value=0)            # DRV8871 IN2, held low
+Pin(2, Pin.OUT, value=1)                   # Feather V2: power to STEMMA QT + NeoPixel
+time.sleep_ms(100)
+i2c = I2C(0, scl=Pin(20), sda=Pin(22), freq=400000)
+found = i2c.scan()
+
+def s16be(b, i):
+    v = b[i] << 8 | b[i + 1]
+    return v - 65536 if v > 32767 else v
+
+def s16le(b, i):
+    v = b[i + 1] << 8 | b[i]
+    return v - 65536 if v > 32767 else v
+
+# ---------------- ICM-20948 (0x69) ----------------
+IMU = 0x69
+imu_ok = IMU in found
+if imu_ok:
+    try:
+        i2c.writeto_mem(IMU, 0x7F, b"\x00")   # register bank 0
+        i2c.writeto_mem(IMU, 0x06, b"\x01")   # PWR_MGMT_1: wake, auto clock
+        i2c.writeto_mem(IMU, 0x07, b"\x00")   # PWR_MGMT_2: accel + gyro on
+        i2c.writeto_mem(IMU, 0x7F, bytes([0x20]))
+        i2c.writeto_mem(IMU, 0x01, bytes([0x07]))   # gyro +/-2000 deg/s
+        i2c.writeto_mem(IMU, 0x7F, bytes([0]))
+        time.sleep_ms(50)
+        time.sleep_ms(20)
+    except OSError:
+        imu_ok = False
+
+# ---------------- MAX17048 fuel gauge (0x36) ----------------
+GAUGE = 0x36
+gauge_ok = GAUGE in found
+
+# ---------------- VL53L4CD time of flight (0x29) ----------------
+TOF = 0x29
+TOF_CFG = bytes((
+    0x12, 0x00, 0x00, 0x11, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0xff, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x0b, 0x00, 0x00, 0x02, 0x14, 0x21,
+    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc8, 0x00, 0x00, 0x38, 0xff, 0x01, 0x00, 0x08, 0x00,
+    0x00, 0x01, 0xcc, 0x07, 0x01, 0xf1, 0x05, 0x00, 0xa0, 0x00, 0x80, 0x08, 0x38, 0x00, 0x00, 0x00,
+    0x00, 0x0f, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x05, 0x06, 0x06, 0x00,
+    0x00, 0x02, 0xc7, 0xff, 0x9B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00))   # registers 0x2D..0x87 (ST ULD default)
+TOF_STATUS = (255, 255, 255, 5, 2, 4, 1, 7, 3, 0, 255, 255, 9, 13, 255, 255, 255, 255, 10, 6, 255, 255, 11, 12)
+
+def tw(reg, data):
+    i2c.writeto_mem(TOF, reg, data, addrsize=16)
+
+def tr(reg, n):
+    return i2c.readfrom_mem(TOF, reg, n, addrsize=16)
+
+def tof_ready():
+    pol = 0 if (tr(0x0030, 1)[0] & 0x10) else 1
+    return (tr(0x0031, 1)[0] & 1) == pol
+
+tof_ok = False
+tof_err = ""
+if TOF in found:
+    try:
+        for _ in range(100):                   # wait for the sensor to boot
+            if tr(0x00E5, 1)[0] == 3:
+                break
+            time.sleep_ms(1)
+        tw(0x002D, TOF_CFG)
+        tw(0x0087, b"\x40")                    # start one ranging to run VHV
+        t0 = time.ticks_ms()
+        while not tof_ready():
+            if time.ticks_diff(time.ticks_ms(), t0) > 1000:
+                raise OSError("VHV timeout")
+            time.sleep_ms(1)
+        tw(0x0086, b"\x01")                    # clear interrupt
+        tw(0x0087, b"\x00")                    # stop
+        tw(0x0008, b"\x09")                    # VHV config
+        tw(0x000B, b"\x00")
+        tw(0x0024, bytes((5, 0)))
+        # timing budget 33 ms, continuous (port of ST ULD SetRangeTiming(33, 0))
+        osc = int.from_bytes(tr(0x0006, 2), "big")
+        macro = int(2304 * (1073741824.0 / osc)) >> 6
+        tb = (33000 - 2500) << 12
+        tw(0x006C, b"\x00\x00\x00\x00")        # intermeasurement 0 = back-to-back ranging
+        for reg, mult in ((0x005E, 16), (0x0061, 12)):
+            tmp = (macro * mult) >> 6
+            ls = (tb + (tmp >> 1)) // tmp - 1
+            ms = 0
+            while ls & 0xFFFFFF00:
+                ls >>= 1
+                ms += 1
+            tw(reg, bytes((ms, ls & 0xFF)))
+        tw(0x0087, b"\x21")                    # start continuous ranging
+        tof_ok = True
+    except OSError as e:
+        tof_err = str(e)
+
+tof_mm = None
+tof_st = None
+def tof_read():
+    global tof_mm, tof_st
+    if not tof_ok:
+        return
+    try:
+        if tof_ready():
+            raw = tr(0x0089, 1)[0] & 0x1F
+            tof_st = TOF_STATUS[raw] if raw < 24 else 255
+            tof_mm = int.from_bytes(tr(0x0096, 2), "big")
+            tw(0x0086, b"\x01")
+    except OSError:
+        pass
+
+# ---------------- analog ----------------
+def adc(p):
+    a = ADC(Pin(p))
+    a.atten(ADC.ATTN_11DB)
+    return a
+a_track, a_batt = adc(34), adc(35)
+
+button = Pin(38, Pin.IN)
+
+def volts(a, n=4):
+    return sum(a.read_uv() for _ in range(n)) / n / 1e6
+
+# ---------------- SD card presence (no mount, no writes) ----------------
+sd_ok = False
+try:
+    import sys
+    if "/lib" not in sys.path:
+        sys.path.append("/lib")
+    import sdcard
+    from machine import SPI
+    spi = SPI(2, baudrate=400000, sck=Pin(5), mosi=Pin(19), miso=Pin(21))
+    sd = sdcard.SDCard(spi, Pin(4, Pin.OUT, value=1))
+    sd_gb = sd.ioctl(4, 0) * 512 / 1e9
+    sd_ok = True
+    spi.deinit()
+except Exception:
+    sd_gb = 0
+
+# gyro bias: average 50 samples with the car still (about 0.5 s)
+gbias = [0.0, 0.0, 0.0]
+if imu_ok:
+    try:
+        for _ in range(50):
+            b = i2c.readfrom_mem(IMU, 0x33, 6)
+            for k in range(3):
+                gbias[k] += s16be(b, 2 * k) / 16.4 / 50
+            time.sleep_ms(10)
+    except OSError:
+        pass
+
+info = json.dumps({"gbias": [round(g, 2) for g in gbias],"i2c": ["0x%02x" % a for a in found], "imu": imu_ok,
+                          "gauge": gauge_ok, "tof": tof_ok, "tof_err": tof_err,
+                          "sd": sd_ok, "sd_gb": round(sd_gb, 1), "link": "usb"})
+print("I:" + info)
+
+# ---------------- stream ----------------
+PERIOD_MS = 100
+yaw = 0.0
+last = time.ticks_ms()
+n = 0
+while True:
+    t = time.ticks_ms()
+    dt = time.ticks_diff(t, last) / 1000
+    last = t
+    d = {"t": t}
+    if imu_ok:
+        try:
+            b = i2c.readfrom_mem(IMU, 0x2D, 12)
+            ax, ay, az = s16be(b, 0) / 16384, s16be(b, 2) / 16384, s16be(b, 4) / 16384
+            gx = s16be(b, 6) / 16.4 - gbias[0]
+            gy = s16be(b, 8) / 16.4 - gbias[1]
+            gz = s16be(b, 10) / 16.4 - gbias[2]
+            ax, ay, az = ay, ax, -az          # upside-down chip -> car frame (forward, left, up)
+            gx, gy, gz = gy, gx, -gz
+            yaw += gz * dt
+            d["acc"] = (round(ax, 3), round(ay, 3), round(az, 3))
+            d["gyr"] = (round(gx, 2), round(gy, 2), round(gz, 2))
+            d["yaw"] = round(yaw, 1)
+        except OSError:
+            d["imu_err"] = 1
+    if gauge_ok and n % 5 == 0:
+        try:
+            v = i2c.readfrom_mem(GAUGE, 0x02, 2)
+            s = i2c.readfrom_mem(GAUGE, 0x04, 2)
+            c = i2c.readfrom_mem(GAUGE, 0x16, 2)
+            d["cell_v"] = round((v[0] << 8 | v[1]) * 78.125e-6, 3)
+            d["soc"] = round(s[0] + s[1] / 256, 1)
+            d["crate"] = round(s16be(c, 0) * 0.208, 2)    # % per hour, negative = discharging
+        except OSError:
+            pass
+    tof_read()
+    d["tof_mm"] = tof_mm
+    d["tof_st"] = tof_st
+    d["track_v"] = round(volts(a_track) * 5.7, 2)
+    d["batt_v"] = round(volts(a_batt) * 2, 2)
+    d["btn"] = 1 - button.value()
+    if n % 10 == 0:
+        gc.collect()
+        d["mem"] = gc.mem_free()
+    print("D:" + json.dumps(d))
+    n += 1
+    IN1.value(0)
+    IN2.value(0)
+    time.sleep_ms(max(0, PERIOD_MS - time.ticks_diff(time.ticks_ms(), t)))
+</script>
+<script id="receiverCode" type="text/plain">
+# receiver_stream.py - MSR laptop receiver: radio (ESP-NOW) <-> USB serial. Saved as main.py on the receiver.
+# To the laptop:  D: sample   I: car info   S: car status   V: update reply   L: link quality   R: receiver info
+# From the laptop, one line each:
+#   STOP  AUTO  LIMP  TRAIN  LEARN  RACE  K (still watching)  LB:/LC: (learn base/limit)  LZ (forget)  T:0.250 (training throttle)  LP:0.38 (limp power)  AM:0.30 (automatic limit)
+#   U:<base64>  one update packet for the car
+# The car only listens to this receiver's radio address.
+
+import time, json, struct, sys, select, binascii, network, espnow, neopixel
+from machine import Pin
+
+PKT = "<4sHI3h3hfHBHHhHHB"               # must match Common/telemetry.py
+PKT_LEN = struct.calcsize(PKT)
+CAR_MAC = bytes((0x8C, 0x94, 0xDF, 0x31, 0x39, 0xB8))
+WORDS = ("STOP", "AUTO", "LIMP", "TRAIN", "LEARN", "RACE", "K", "LZ")
+
+Pin(2, Pin.OUT, value=1)
+np = neopixel.NeoPixel(Pin(0), 1)
+
+def wheel(h):
+    h &= 255
+    if h < 85:
+        c = (255 - h * 3, h * 3, 0)
+    elif h < 170:
+        h -= 85
+        c = (0, 255 - h * 3, h * 3)
+    else:
+        h -= 170
+        c = (h * 3, 0, 255 - h * 3)
+    return (c[0] // 8, c[1] // 8, c[2] // 8)
+
+sta = network.WLAN(network.STA_IF)
+sta.active(True)
+sta.disconnect()
+en = espnow.ESPNow()
+en.active(True)
+en.add_peer(CAR_MAC)
+print("R:" + json.dumps({"mac": ":".join("%02x" % b for b in sta.config("mac")), "v": 2}))
+
+def forward(line):
+    """Check one laptop line and send it to the car."""
+    if line[:2] == "U:":
+        en.send(CAR_MAC, b"MSRU" + binascii.a2b_base64(line[2:]), False)
+    elif line in WORDS or (line[:2] == "T:" or line[:3] in ("LP:", "AM:", "LB:", "LC:")) and 0.0 <= float(line[line.index(":") + 1:]) <= 1.0:
+        en.send(CAR_MAC, b"MSRC" + line.encode(), False)
+
+poll = select.poll()
+poll.register(sys.stdin, select.POLLIN)
+buf = ""
+got = lost = 0
+last_seq = None
+t_stat = t_ack = time.ticks_ms()
+t_rx = None
+while True:
+    host, msg = en.recv(5)
+    if msg and host == CAR_MAC:
+        t_rx = time.ticks_ms()
+        kind = msg[:4]
+        if kind == b"MSR2" and len(msg) == PKT_LEN:
+            f = struct.unpack(PKT, msg)
+            if last_seq is not None:
+                gap = (f[1] - last_seq - 1) & 0xFFFF
+                if gap < 1000:
+                    lost += gap
+            last_seq = f[1]
+            got += 1
+            d = {"t": f[2], "yaw": round(f[9], 1), "seq": f[1], "batt_v": f[15] / 1000, "track_v": f[16] / 100,
+                 "btn": f[17] & 1, "tof_mm": None if f[10] == 65535 else f[10], "tof_st": None if f[11] == 255 else f[11]}
+            if f[17] & 2:
+                d["acc"] = (f[3] / 1000, f[4] / 1000, f[5] / 1000)
+                d["gyr"] = (f[6] / 10, f[7] / 10, f[8] / 10)
+            if f[17] & 4:
+                d["cell_v"] = f[12] / 1000
+                d["soc"] = f[13] / 10
+                d["crate"] = f[14] / 100
+            print("D:" + json.dumps(d))
+        elif kind in (b"MSRS", b"MSRI", b"MSRV"):
+            print({b"MSRS": "S:", b"MSRI": "I:", b"MSRV": "V:"}[kind] + msg[4:].decode())
+    while poll.poll(0):
+        ch = sys.stdin.read(1)
+        if ch in (chr(10), chr(13)):
+            line, buf = buf.strip(), ""
+            if line:
+                try:
+                    forward(line)
+                except (OSError, ValueError):
+                    pass
+        elif len(buf) < 240:
+            buf += ch
+    now = time.ticks_ms()
+    linked = t_rx is not None and time.ticks_diff(now, t_rx) < 1500
+    np[0] = wheel(now // 12) if linked else (0, 0, 0)
+    np.write()
+    if time.ticks_diff(now, t_ack) >= 500:
+        t_ack = now
+        try:
+            en.send(CAR_MAC, b"MSRA", False)
+        except OSError:
+            pass
+    if time.ticks_diff(now, t_stat) >= 1000:
+        try:
+            rssi = en.peers_table[CAR_MAC][0] if linked else None
+        except KeyError:
+            rssi = None
+        print("L:" + json.dumps({"pps": got, "lost": lost, "rssi": rssi, "car": ":".join("%02x" % b for b in CAR_MAC)}))
+        got = lost = 0
+        t_stat = now
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const code = id => $(id).textContent.replace(/^\n/, "");
+const BOARD_CODE = code("boardCode"), RECEIVER_CODE = code("receiverCode");
+let mode = "usb", lastLinkAt = 0;
+let port = null, reader = null, writer = null, running = false, demoTimer = null;
+let info = null, last = null, nSamples = 0, rateT0 = performance.now();
+let tiltS = { p: null, r: null }, levelRef = null, yawZero = 0, laps = 0, tofNear = false, latHist = [];
+let hist = [], recording = false, recRows = [], recStart = 0;
+function hms(ms) {
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}
+function tickRec() {
+  if (!recording) return;
+  $("recTimer").className = "tag bad";
+  $("recTimer").textContent = "\u25CF REC " + hms(Date.now() - recStart) + "  (" + recRows.length + " samples)";
+  setTimeout(tickRec, 500);
+}
+
+function log(msg) {
+  const el = $("log");
+  el.textContent += new Date().toLocaleTimeString() + "  " + msg + "\n";
+  el.scrollTop = el.scrollHeight;
+}
+function tag(text, cls) { return `<span class="tag ${cls}">${text}</span>`; }
+function setConn(text, cls) { $("conn").innerHTML = tag(text, cls); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const enc = new TextEncoder();
+
+async function send(str) { await writer.write(enc.encode(str)); }
+
+async function connect(which = "usb") {
+  if (!("serial" in navigator)) {
+    alert("This browser can't open serial ports. Open this file in Microsoft Edge or Google Chrome.");
+    return;
+  }
+  try {
+    port = await navigator.serial.requestPort();   // no filter: list every serial port
+  } catch (e) { log("No port picked."); return; }
+  try {
+    await port.open({ baudRate: 115200, bufferSize: 65536 });
+  } catch (e) { log("Could not open the port: " + e.message + " (close any other program using COM3, like Thonny or Arduino)."); return; }
+  try { await port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch (e) {}
+  stopDemo();
+  writer = port.writable.getWriter();
+  running = true;
+  mode = which;
+  readLoop();
+  setConn("STARTING", "warn");
+  log("Port open. Stopping any running program on the car.");
+  await sleep(1500);
+  for (let i = 0; i < 3; i++) { await send("\x03"); await sleep(150); }
+  await send("\r\n"); await sleep(300);
+  const prog = which === "radio" ? RECEIVER_CODE : BOARD_CODE;
+  log(which === "radio" ? "Sending receiver program to the receiver's memory." :
+      "Sending sensor program to the car's memory (nothing is saved on the car).");
+  await send("\x05"); await sleep(200);
+  for (const line of prog.split(/\r?\n/)) { await send(line + "\r"); await sleep(4); }
+  await send("\x04");
+  $("lkMode").textContent = which === "radio" ? "Wireless (ESP-NOW via receiver)" : "USB cable";
+  log(which === "radio" ? "Receiver running. Waiting for the car..." : "Program sent. Keep the car still for 1 second while the gyro calibrates.");
+  ["btnConnect", "btnRadio"].forEach(b => $(b).disabled = true); $("btnDisconnect").disabled = false;
+  ["btnLevel", "btnYaw", "btnRec"].forEach(b => $(b).disabled = false);
+  levelRef = null;
+}
+
+async function readLoop() {
+  const dec = new TextDecoder();
+  let buf = "";
+  while (port && port.readable && running) {
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).replace(/\r$/, "");
+          buf = buf.slice(i + 1);
+          handleLine(line);
+        }
+        if (buf.length > 20000) buf = "";
+      }
+    } catch (e) {
+      if (running) log("Read error: " + e.message);
+      break;
+    } finally { try { reader.releaseLock(); } catch (e) {} }
+  }
+}
+
+function handleLine(line) {
+  if (line.startsWith("D:")) {
+    try { onSample(JSON.parse(line.slice(2))); } catch (e) {}
+  } else if (line.startsWith("I:")) {
+    try { onInfo(JSON.parse(line.slice(2))); } catch (e) {}
+  } else if (line.startsWith("S:")) {
+    try { onStatus(JSON.parse(line.slice(2))); } catch (e) {}
+  } else if (line.startsWith("L:")) {
+    try { onLink(JSON.parse(line.slice(2))); } catch (e) {}
+  } else if (line.startsWith("R:")) {
+    try { const r = JSON.parse(line.slice(2)); $("lkRx").textContent = r.mac; log("Receiver ready, radio address " + r.mac + ". Waiting for the car."); setConn("WAITING FOR CAR", "warn"); } catch (e) {}
+  } else if (line.startsWith("V:")) {
+    try { onUpdateReply(JSON.parse(line.slice(2))); } catch (e) {}
+  } else if (/Traceback|Error/.test(line)) {
+    log("Car says: " + line); setConn("ERROR ON CAR", "bad");
+  } else if (/^MicroPython v/.test(line)) {
+    log(line.trim());
+  }
+}
+
+async function disconnect(keepRunning = false) {
+  running = false;
+  try { if (writer) { if (keepRunning !== true) await send("\x03"); writer.releaseLock(); } } catch (e) {}
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (port) await port.close(); } catch (e) {}
+  port = null; writer = null; reader = null;
+  ["btnConnect", "btnRadio"].forEach(b => $(b).disabled = false); $("btnDisconnect").disabled = true;
+  if (keepRunning === true) return;
+  setConn("NOT CONNECTED", "off");
+  log(mode === "radio" ? "Disconnected from the receiver (the car keeps sending until you reset it)." : "Disconnected. The sensor program on the car was stopped.");
+}
+
+function onLink(l) {
+  lastLinkAt = performance.now();
+  $("lkPps").textContent = l.pps;
+  $("lkLost").textContent = l.lost + (l.pps + l.lost ? " (" + (100 * l.lost / (l.pps + l.lost)).toFixed(0) + "%)" : "");
+  $("lkRssi").textContent = l.rssi === null ? "-" : l.rssi + " dBm";
+  if (l.car) $("lkCar").textContent = l.car;
+  if (l.pps === 0) { $("linkTag").innerHTML = tag("NO SIGNAL", "bad"); setConn("WAITING FOR CAR", "warn"); }
+  else if ((l.rssi !== null && l.rssi < -80) || l.lost > 2) $("linkTag").innerHTML = tag("WEAK", "warn");
+  else $("linkTag").innerHTML = tag("GOOD", "ok");
+  if (l.pps > 0) setConn("LIVE (WIRELESS)", "ok");
+}
+
+let lastInfoKey = "";
+function onInfo(d) {
+  info = d;
+  const yes = (v, okText = "OK") => v ? tag(okText, "ok") : tag("NOT FOUND", "bad");
+  $("stImu").innerHTML = yes(d.imu);
+  $("stTof").innerHTML = d.tof ? tag("RANGING", "ok") : tag("FAILED " + (d.tof_err || ""), "bad");
+  $("stGauge").innerHTML = yes(d.gauge);
+  $("stSd").innerHTML = d.sd ? tag(d.sd_gb ? d.sd_gb + " GB OK" : "LOGGING", "ok") : tag("NOT LOGGING", "bad");
+  $("stI2c").textContent = d.i2c.join(", ") || "none";
+  const infoKey = JSON.stringify(d);
+  if (infoKey !== lastInfoKey) log("Car ready. I2C: " + d.i2c.join(" ") + ".");
+  lastInfoKey = infoKey;
+  if (mode !== "radio") setConn(demoTimer ? "DEMO DATA" : "LIVE", demoTimer ? "warn" : "ok");
+  if (mode === "usb" && !demoTimer) $("linkTag").innerHTML = tag("USB", "ok");
+}
+
+const fmt = (v, dp = 1) => (v === undefined || v === null || isNaN(v)) ? "-" : Number(v).toFixed(dp);
+const deg = r => r * 180 / Math.PI;
+
+function onSample(d) {
+  // carry slow fields forward (battery is sent every 5th sample)
+  if (last) for (const k of ["cell_v", "soc", "crate", "mem"]) if (d[k] === undefined) d[k] = last[k];
+  fixGyro(d);
+  last = d; nSamples++;
+  const now = performance.now();
+  if (now - rateT0 > 2000) { $("rate").textContent = (nSamples * 1000 / (now - rateT0)).toFixed(1) + " samples/s"; nSamples = 0; rateT0 = now; }
+
+  // status
+  $("stBtn").innerHTML = d.btn ? tag("PRESSED", "warn") : tag("NOT PRESSED", "off");
+  if (d.mem) $("stMem").textContent = (d.mem / 1024).toFixed(0) + " KB";
+
+  $("lapNow").textContent = "this lap " + (mapState.lapStart === null ? "-" : ((now - mapState.lapStart) / 1000).toFixed(1) + " s");
+
+  // tilt
+  let pitch = null, roll = null;
+  if (d.acc) {
+    const [ax, ay, az] = d.acc;
+    [pitch, roll] = tiltFromAcc(d.acc);
+    // bumps and speeding up look like tilt to the accelerometer: use the car's gyro-steadied pitch, smooth the roll
+    const steady = mode === "radio" && performance.now() - car.t < 1000 && car.pitch !== undefined;
+    tiltS.p = tiltS.p === null ? pitch : tiltS.p + 0.15 * (pitch - tiltS.p);
+    tiltS.r = tiltS.r === null ? roll : tiltS.r + 0.15 * (roll - tiltS.r);
+    pitch = steady ? car.pitch * ($("flipPitch").checked ? -1 : 1) : tiltS.p; roll = tiltS.r;
+    if (levelRef === null && nSamples > 3) levelRef = [pitch, roll];
+    if (levelRef) { pitch -= levelRef[0]; roll -= levelRef[1]; }
+    $("pitch").textContent = fmt(pitch) + "°";
+    $("roll").textContent = fmt(roll) + "°";
+    $("ax").textContent = fmt(ax, 3); $("ay").textContent = fmt(ay, 3); $("az").textContent = fmt(az, 3);
+    latHist.push([now, Math.abs(ay)]);
+    while (latHist.length && now - latHist[0][0] > 10000) latHist.shift();
+    $("latPeak").textContent = fmt(Math.max(...latHist.map(x => x[1])), 2) + " g";
+    drawIncl(pitch, roll);
+    const worst = Math.max(Math.abs(pitch), Math.abs(roll));
+    $("tiltTag").innerHTML = worst > 30 ? tag("DANGER", "bad") : worst > 15 ? tag("CAUTION", "warn") : tag("OK", "ok");
+  }
+
+  // direction
+  let yaw = null;
+  if (d.yaw !== undefined) {
+    yaw = (d.yaw - yawZero) * ($("flipYaw").checked ? -1 : 1);
+    let y = ((yaw % 360) + 540) % 360 - 180;
+    $("yaw").textContent = fmt(y) + "°  (" + (yaw / 360).toFixed(2) + " turns)";
+    $("yawRate").textContent = d.gyr ? fmt(d.gyr[2] * ($("flipYaw").checked ? -1 : 1)) + " °/s" : "-";
+  }
+  drawCompass(yaw);
+
+  // ToF
+  const thr = parseFloat($("tofThresh").value) || 300;
+  if (d.tof_mm !== null && d.tof_mm !== undefined) {
+    $("tof").innerHTML = d.tof_mm + '<span class="unit">mm</span>';
+    $("tofBar").style.width = Math.min(100, d.tof_mm / 13) + "%";
+    const valid = d.tof_st === 0;
+    $("tofSt").innerHTML = valid ? tag("VALID", "ok") : tag("STATUS " + d.tof_st, "warn");
+    const near = valid && d.tof_mm < thr;
+    if (near && !tofNear) { laps++; $("laps").textContent = laps; mapOnBar(now); }
+    tofNear = near;
+    $("tofTag").innerHTML = near ? tag("OBJECT ABOVE", "warn") : tag("CLEAR", "ok");
+  } else {
+    $("tof").innerHTML = '-<span class="unit">mm</span>';
+    $("tofTag").innerHTML = tag("NO DATA", "off");
+  }
+
+  // battery
+  if (d.soc !== undefined) {
+    $("cellV").textContent = fmt(d.cell_v, 3) + " V";
+    $("crate").textContent = (d.crate > 0 ? "+" : "") + fmt(d.crate, 1) + " %/h " + (d.crate > 1 ? "(charging)" : d.crate < -1 ? "(using)" : "(steady)");
+    const est = batteryEstimate(now, d.soc, d.crate);
+    $("tleft").textContent = est.text;
+    drawBattery(d.soc, est);
+    const v = d.cell_v;
+    $("battTag").innerHTML = v < 3.3 ? tag("STOP", "bad") : v < 3.5 ? tag("PIT SOON", "warn") : tag("OK", "ok");
+  }
+  $("battV").textContent = fmt(d.batt_v, 2) + " V";
+
+  // track & motor
+  $("trackV").textContent = fmt(d.track_v, 1) + " V";
+  $("trackTag").innerHTML = d.track_v > 9 ? tag("ON", "ok") : d.track_v > 1.5 ? tag("LOW", "warn") : tag("OFF", "off");
+  if (mode !== "radio") $("stMotor").innerHTML = tag("HELD OFF", "ok");
+
+  mapUpdate(now, d);
+
+  // history
+  hist.push({ t: now, tof: d.tof_mm, gz: d.gyr ? d.gyr[2] : null, ay: d.acc ? d.acc[1] : null });
+  while (hist.length && now - hist[0].t > 30000) hist.shift();
+  drawChart();
+
+  if (recording) recRows.push([new Date().toISOString(), d.t, ...(d.acc || ["", "", ""]), ...(d.gyr || ["", "", ""]), d.yaw ?? "", d.yaw_car ?? "",
+    d.tof_mm ?? "", d.tof_st ?? "", d.cell_v ?? "", d.soc ?? "", d.crate ?? "", d.batt_v, d.track_v, d.btn, car.mode, car.thr]);
+}
+
+// ---------- drive modes ----------
+let car = { mode: "", thr: 0, t: 0 }, training = false, trainTimer = null, want = null, wantTimer = null;
+const MODE_OF = { LEARN: "learn", RACE: "race", AUTO: "auto", TRAIN: "training", LIMP: "limp", STOP: "stop" };
+function linkOpen() { return !!bridge || !!(writer && mode === "radio"); }
+async function sendLine(c) {
+  if (bridge) { const r = await fetch("/send?c=" + encodeURIComponent(c), { headers: { "X-MSR": "1" } }); if (!r.ok) throw new Error("bridge refused"); return; }
+  if (writer && mode === "radio") { await send(c + "\n"); return; }
+  throw new Error("no link");
+}
+function sendCmd(c) { sendLine(c).catch(() => {}); }
+function thrValue() { return Math.max(0, Math.min(parseInt($("thrSlider").value) || 0, parseInt($("thrMax").value) || 0)); }
+function showThr() { $("thrVal").textContent = thrValue() + " %"; }
+function endTraining() {
+  training = false; clearInterval(trainTimer); trainTimer = null;
+  $("thrSlider").value = 0; showThr();
+  ["thrSlider", "trUp", "trDown"].forEach(b => $(b).disabled = true);
+}
+// keep asking for a mode until the car's own status confirms it
+function askMode(cmd) {
+  if (!linkOpen()) {
+    log(cmd + " NOT SENT: no wireless link." + (cmd === "STOP" ? " CUT TRACK POWER." : ""));
+    if (cmd === "STOP") alert("STOP NOT SENT: no link. Cut track power.");
+    return;
+  }
+  if (cmd !== "TRAIN") endTraining();
+  clearInterval(wantTimer);
+  want = { cmd, t0: performance.now(), warned: false };
+  const tick = () => {
+    if (!want) return;
+    if (car.mode === MODE_OF[cmd] && car.t > want.t0) {
+      log(cmd + " confirmed by the car."); want = null; clearInterval(wantTimer);
+      if (cmd === "TRAIN") startTraining();
+      return;
+    }
+    const age = performance.now() - want.t0;
+    if (age > 1000 && !want.warned) { want.warned = true; $("thrMode").innerHTML = tag(cmd + " NOT CONFIRMED", "bad"); log(cmd + " not confirmed yet." + (cmd === "STOP" ? " CUT TRACK POWER if the car is moving." : "")); }
+    if (cmd !== "STOP" && age > 3000) { want = null; clearInterval(wantTimer); log(cmd + " given up: no answer from the car."); return; }
+    sendCmd(cmd);
+  };
+  tick(); wantTimer = setInterval(tick, 150);
+}
+function startTraining() {
+  training = true; $("thrSlider").value = 0; showThr();
+  ["thrSlider", "trUp", "trDown"].forEach(b => $(b).disabled = false);
+  clearInterval(trainTimer);
+  trainTimer = setInterval(() => sendCmd("T:" + (thrValue() / 100).toFixed(3)), 150);
+}
+function bump(n) { $("thrSlider").value = Math.max(0, thrValue() + n); showThr(); }
+let lastEv = 0;
+function onExtra(s) {
+  car.pitch = s.as ? s.as.pitch : undefined;
+  if (s.as) $("thrAssist").innerHTML = fmt(s.as.pitch, 1) + "\u00b0 " + (s.as.climb ? tag("CLIMB", "warn") : s.as.hold ? tag("NO SPEED-UP", "warn") : "") + " / " +
+    (s.as.quiet ? tag("NO VIBRATION", "off") : tag("MOVING", "ok")) + " / " + (s.as.rescue > 0 ? tag("RESCUE +" + Math.round(s.as.rescue * 100) + "%", "warn") : "none");
+  if (s.tr) { $("lnVals").textContent = s.tr.join("  ") + " %   (limit " + Math.round(s.lz * 100) + " %)"; $("lnPos").textContent = s.pos + " / " + s.lap; }
+  if (s.ev > lastEv) log("Learning: lowered after a " + s.le + " (" + s.ev + " so far).");
+  lastEv = s.ev;
+}
+function onStatus(s) {
+  if (s.x) { onExtra(s); return; }
+  car = { mode: s.mode, thr: s.thr, t: performance.now(), pitch: car.pitch };
+  if (training && (s.eff === "training-lost" || s.mode !== "training")) {
+    log(s.mode !== "training" ? "The car left training mode." : "Link was lost: the car stopped. Press TRAINING to start again from 0 %.");
+    endTraining();
+  }
+  $("thrCar").textContent = (s.st || "-") + " / " + Math.round((s.thr || 0) * 100) + " % / " + Math.round((s.cap || 0) * 100) + " %" + (s.cap === 0 ? " (no track power, low battery or no IMU)" : "");
+  $("stMotor").innerHTML = s.thr > 0 ? tag("DRIVING " + Math.round(s.thr * 100) + " %", "warn") : tag("BRAKED", "ok");
+  $("limpCar").textContent = Math.round(s.lp * 100) + " %";
+  $("amaxCar").textContent = Math.round(s.am * 100) + " %";
+  $("mkCar").textContent = s.mk;
+  $("limpWhy").textContent = s.eff === "limp" ? s.why : "-";
+  const look = { auto: ["AUTOMATIC", "ok"], training: ["TRAINING", "warn"], "training-lost": ["LINK LOST: STOPPED", "bad"], limp: ["LIMP: " + s.why, "warn"], learn: ["LEARNING", "warn"], race: ["RACE", "ok"], "learn-lost": ["LEARN STOPPED: LINK LOST", "bad"], stop: ["STOPPED", "bad"] }[s.eff] || [s.eff, "off"];
+  if (!want) $("thrMode").innerHTML = tag(look[0].toUpperCase(), look[1]);
+  document.querySelectorAll(".modeBtn").forEach(b => b.style.background = MODE_OF[b.dataset.mode] === s.mode ? "#2456a6" : "");
+  if (s.note && !upBusy) $("upTag").innerHTML = tag(s.note.toUpperCase(), s.note === "update undone" ? "bad" : "ok");
+}
+function setPower(cmd, id, name) {
+  const v = Math.max(0, Math.min(100, parseInt($(id).value) || 0));
+  $(id).value = v;
+  if (!linkOpen()) { log(name + " NOT SENT: no wireless link."); return; }
+  for (let i = 0; i < 3; i++) setTimeout(() => sendCmd(cmd + ":" + (v / 100).toFixed(2)), i * 150);
+  log(name + " sent: " + v + " %. Check that the car's value changes.");
+}
+document.querySelectorAll(".modeBtn").forEach(b => b.onclick = () => askMode(b.dataset.mode));
+// learning needs someone watching: the car stops if this stops arriving for 2 s
+setInterval(() => { if (car.mode === "learn" && linkOpen()) sendCmd("K"); }, 300);
+$("btnLb").onclick = () => { if (confirm("Changing the start value forgets what was learned. Go on?")) setPower("LB", "lnBase", "Learning start"); };
+$("btnLc").onclick = () => setPower("LC", "lnCeil", "Learning limit");
+$("btnLz").onclick = () => { if (linkOpen() && confirm("Forget everything the car has learned?")) for (let i = 0; i < 3; i++) setTimeout(() => sendCmd("LZ"), i * 150); };
+$("btnStop").onclick = () => askMode("STOP");
+$("btnLimp").onclick = () => setPower("LP", "limpSet", "Limp power");
+$("btnAmax").onclick = () => setPower("AM", "amaxSet", "Automatic limit");
+$("btnBoth").onclick = () => { setPower("LP", "bothSet", "Limp power"); setPower("AM", "bothSet", "Automatic limit"); };
+$("trUp").onclick = () => bump(5);
+$("trDown").onclick = () => bump(-5);
+$("thrSlider").oninput = showThr;
+$("thrMax").onchange = () => { const m = Math.max(5, Math.min(100, parseInt($("thrMax").value) || 30)); $("thrMax").value = m; $("thrSlider").max = m; showThr(); };
+document.addEventListener("keydown", e => { if (e.code === "Space" && !(e.target.tagName === "INPUT" && e.target.type === "number")) { e.preventDefault(); askMode("STOP"); } });
+
+// ---------- radio update ----------
+const CHUNK = 96;
+let upWait = null, upCancel = false, upBusy = false;
+function onUpdateReply(r) { if (upWait) upWait(r); }
+function b64(bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+function packet(op, rest = new Uint8Array(0)) { const p = new Uint8Array(1 + rest.length); p[0] = op.charCodeAt(0); p.set(rest, 1); return p; }
+// send one packet and wait for the matching answer, repeating it if nothing comes back
+async function exchange(op, rest, match, tries = 12, ms = 500) {
+  const line = "U:" + b64(packet(op, rest));
+  for (let i = 0; i < tries; i++) {
+    if (upCancel && op !== "Z") throw new Error("cancelled");
+    const got = new Promise(res => { upWait = r => { if (r.op === op && (!r.ok || match(r))) res(r); }; setTimeout(() => res(null), ms); });
+    await sendLine(line);
+    const r = await got;
+    upWait = null;
+    if (r && !r.ok) throw new Error("car refused: " + r.err);
+    if (r) return r;
+  }
+  throw new Error("no answer from the car");
+}
+function carPath(name) { return name === "app.py" ? "/app.py" : "/Common/" + name; }
+async function sendUpdate() {
+  const list = [...$("upFiles").files];
+  const say = m => { $("upMsg").textContent = m; };
+  if (!list.length) { say("Pick the files first."); return; }
+  if (!linkOpen()) { say("No wireless link."); return; }
+  if (training) { say("Leave training mode first."); return; }
+  if (list.some(f => f.name === "main.py" || f.name === "boot.py" || !/^[A-Za-z0-9_]{1,31}\.py$/.test(f.name))) { say("Only app.py and Common files. main.py (the launcher) needs USB."); return; }
+  if (list.length > 12) { say("At most 12 files at once."); return; }
+  if (!confirm("Send " + list.map(f => f.name).join(", ") + "?\n\nThe car drives in limp, then brakes and restarts for about 5 seconds.")) return;
+  upBusy = true; upCancel = false; $("btnUp").disabled = true; $("btnUpStop").disabled = false;
+  $("upTag").innerHTML = tag("SENDING", "warn");
+  try {
+    const files = [];
+    for (const f of list) {
+      const data = new Uint8Array(await f.arrayBuffer());
+      const h = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      files.push({ name: f.name, data, sha: [...h].map(x => x.toString(16).padStart(2, "0")).join("") });
+    }
+    const total = files.reduce((a, f) => a + f.data.length, 0);
+    let done = 0;
+    await exchange("B", undefined, () => true);
+    for (let n = 0; n < files.length; n++) {
+      const f = files[n];
+      await exchange("F", enc.encode(JSON.stringify({ p: carPath(f.name), s: f.data.length, h: f.sha })), r => r.n === n);
+      for (let q = 0, s = 0; q < f.data.length; q += CHUNK, s++) {
+        const part = f.data.slice(q, q + CHUNK), rest = new Uint8Array(3 + part.length);
+        rest[0] = n; rest[1] = s & 255; rest[2] = s >> 8; rest.set(part, 3);
+        await exchange("C", rest, r => r.n === n && r.next === s + 1);
+        done += part.length;
+        $("upBar").style.width = (100 * done / total) + "%"; say(f.name + "  " + Math.round(100 * done / total) + " %");
+      }
+    }
+    say("Checking and installing on the car...");
+    await exchange("E", undefined, r => r.done === 1, 1, 8000);
+    $("upTag").innerHTML = tag("INSTALLED, CAR RESTARTING", "ok"); say("Installed. The car restarts in limp and keeps the update after 10 s of running.");
+    log("Update installed: " + files.map(f => f.name).join(", "));
+  } catch (e) {
+    try { upCancel = false; await exchange("Z", undefined, () => true, 3); } catch (x) {}
+    $("upTag").innerHTML = tag("NOT INSTALLED OR NOT CONFIRMED", "bad"); say(e.message + ". Check the car's status before sending again."); log("Update: " + e.message);
+  }
+  upBusy = false; $("btnUp").disabled = false; $("btnUpStop").disabled = true;
+}
+$("btnUp").onclick = sendUpdate;
+$("btnUpStop").onclick = () => { upCancel = true; };
+
+// ---------- gyro drift correction ----------
+// The car's own yaw adds up any gyro offset (bias) left from start-up, so a still car slowly spins.
+// Here the dashboard re-learns the offset whenever the car is sitting still, ignores tiny rates,
+// and builds its own turn angle from the corrected rate. The car's raw angle is kept as yaw_car.
+const GYRO_DEADBAND = 0.6;     // deg/s treated as zero
+let gyro = { bias: null, yaw: 0, tPrev: null, still: 0 };
+function fixGyro(d) {
+  if (!d.gyr) return;
+  d.yaw_car = d.yaw;
+  // use the car's own full-rate angle: its change is exact even when packets are lost or the
+  // turn rate is too high for the packet
+  const dms = gyro.tPrev === null ? 0 : (d.t - gyro.tPrev) >>> 0;
+  const ok = dms > 0 && dms < 10000 && d.yaw_car !== undefined && gyro.yawPrev !== undefined;
+  const dt = ok ? dms / 1000 : 0;
+  const gz = ok ? (d.yaw_car - gyro.yawPrev) / dt : d.gyr[2];
+  gyro.tPrev = d.t; gyro.yawPrev = d.yaw_car;
+  if (gyro.bias === null) gyro.bias = gz;
+  const a = d.acc ? Math.hypot(d.acc[0], d.acc[1], d.acc[2]) : 1;
+  const quiet = Math.abs(gz - gyro.bias) < 3 && Math.abs(a - 1) < 0.05 ;
+  gyro.still = quiet ? gyro.still + dt : 0;
+  if (gyro.still > 1.0) gyro.bias += 0.05 * (gz - gyro.bias);   // still for 1 s: learn the offset
+  let rate = gz - gyro.bias;
+  if (Math.abs(rate) < GYRO_DEADBAND || gyro.still > 1.0) rate = 0;
+  gyro.yaw += rate * dt;
+  d.gyr = [d.gyr[0], d.gyr[1], rate];
+  d.yaw = gyro.yaw;
+  const el = $("gyroFix");
+  if (el) el.innerHTML = fmt(gyro.bias, 2) + " °/s offset removed " + (gyro.still > 1.0 ? tag("STILL", "ok") : tag("MOVING", "off"));
+}
+
+let bestLap = null;
+
+// ---------- battery time estimate ----------
+let socHist = [];
+function batteryEstimate(now, soc, crate) {
+  socHist.push([now, soc]);
+  while (socHist.length && now - socHist[0][0] > 600000) socHist.shift();
+  // least-squares slope of SOC over the last 10 min, in % per hour
+  let rate = null;
+  const span = socHist.length > 1 ? socHist[socHist.length - 1][0] - socHist[0][0] : 0;
+  if (span > 120000) {
+    let n = socHist.length, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const [x0, y] of socHist) { const x = (x0 - socHist[0][0]) / 3600000; sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    const den = n * sxx - sx * sx;
+    if (den > 0) rate = (n * sxy - sx * sy) / den;
+  }
+  if (rate === null || Math.abs(rate) < 0.5) rate = (crate !== undefined && Math.abs(crate) >= 0.5) ? crate : rate;
+  if (rate === null || Math.abs(rate) < 0.5) return { mins: null, charging: false, text: "measuring..." };
+  if (rate > 0) { const m = (100 - soc) / rate * 60; return { mins: m, charging: true, text: "charging, full in " + fmtMins(m) }; }
+  const m = soc / -rate * 60;
+  return { mins: m, charging: false, text: fmtMins(m) + " (at " + fmt(-rate, 1) + " %/h)" };
+}
+function fmtMins(m) {
+  if (m === null || !isFinite(m)) return "-";
+  m = Math.round(m);
+  return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min";
+}
+function semiDial(g, cx, cy, R, frac, zones, big, small, label) {
+  // frac 0..1 left to right; zones: [[from, to, color, word]]
+  const a0 = Math.PI, a = f => Math.PI + f * Math.PI;
+  g.lineWidth = 14;
+  for (const [f0, f1, col] of zones) { g.strokeStyle = col; g.beginPath(); g.arc(cx, cy, R, a(f0), a(f1)); g.stroke(); }
+  g.fillStyle = "#9aa8bf"; g.font = "10px Segoe UI"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const [f0, f1, , word] of zones) if (word) { const m = a((f0 + f1) / 2); g.fillText(word, cx + Math.cos(m) * (R - 22), cy + Math.sin(m) * (R - 22)); }
+  if (frac !== null) {
+    const ang = a(Math.max(0, Math.min(1, frac)));
+    g.strokeStyle = "#ffffff"; g.lineWidth = 3; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(ang) * (R + 4), cy + Math.sin(ang) * (R + 4)); g.stroke();
+    g.fillStyle = "#ffffff"; g.beginPath(); g.arc(cx, cy, 5, 0, 7); g.fill();
+  }
+  g.fillStyle = "#e8edf5"; g.font = "600 20px Segoe UI"; g.fillText(big, cx, cy + 22);
+  g.fillStyle = "#9aa8bf"; g.font = "11px Segoe UI"; g.fillText(small, cx, cy + 40); g.fillText(label, cx, cy - R - 14 < 8 ? 8 : cy - R - 14);
+}
+function drawBattery(soc, est) {
+  const [g, w, h] = fitCanvas($("battGauge"));
+  g.clearRect(0, 0, w, h);
+  const R = Math.min(w / 4 - 16, h - 70), cy = R + 26;
+  semiDial(g, w / 4, cy, R, soc / 100,
+    [[0, 0.2, "#ff5d5d", "LOW"], [0.2, 0.4, "#ffc83d", ""], [0.4, 1, "#3ddc84", "OK"]],
+    fmt(soc, 0) + " %", "charge", "CHARGE");
+  const maxM = Math.max(120, Math.ceil(((est.mins || 0) * 1.1) / 30) * 30);
+  const frac = est.mins === null || est.charging ? null : est.mins / maxM;
+  semiDial(g, 3 * w / 4, cy, R, frac,
+    [[0, 15 / maxM, "#ff5d5d", "PIT"], [15 / maxM, 30 / maxM, "#ffc83d", ""], [30 / maxM, 1, "#3ddc84", ""]],
+    est.charging ? "charging" : est.mins === null ? "..." : fmtMins(est.mins), est.charging ? "full in " + fmtMins(est.mins) : "0 to " + fmtMins(maxM), "TIME LEFT");
+}
+
+// ---------- track map (Appendix J, Team 1 lane, image coordinates) ----------
+const SEGS = [
+  { name: "S1 start straight", turn: 0, pts: [[990, 238], [845, 238]] },
+  { name: "S2 90\u00b0 left", turn: 90, pts: [[845, 238], [800, 244], [762, 262], [738, 296], [728, 340]] },
+  { name: "S3 down straight (overpass)", turn: 0, pts: [[728, 340], [728, 520], [728, 760]] },
+  { name: "S4 90\u00b0 right", turn: -90, pts: [[728, 760], [718, 818], [688, 862], [645, 887], [600, 893]] },
+  { name: "S5 bottom straight", turn: 0, pts: [[600, 893], [440, 893], [380, 905], [330, 920], [270, 920]] },
+  { name: "S6 lower loop 180\u00b0 right", turn: -180, pts: [[270, 920], [190, 908], [125, 860], [94, 790], [96, 710], [130, 640], [190, 595], [280, 577]] },
+  { name: "S7 overpass straight", turn: 0, pts: [[280, 577], [330, 570], [385, 548], [728, 512], [1065, 475]] },
+  { name: "S8 upper loop 180\u00b0 left", turn: 180, pts: [[1065, 475], [1125, 458], [1165, 415], [1180, 355], [1167, 296], [1128, 254], [1065, 238], [990, 238]] },
+];
+// heading (deg, left +) at the start of each section, measured from the lap bar
+const SEG_H0 = [0, 0, 90, 90, 0, 0, -180, -180];
+const OVERPASS_F = (520 - 340) / (760 - 340);   // where the overpass sits along S3
+let mapState = { seg: 0, segStart: 0, lapStart: null, yaw0: null, lastLap: null, durs: [2, 1, 3, 1, 3, 3, 4, 3].map(s => s * 1000), cur: [], laps: 0 };
+function segLen(pts) { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; }
+function along(pts, f) {
+  let goal = segLen(pts) * Math.max(0, Math.min(1, f));
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (goal <= l) { const k = l ? goal / l : 0; return [pts[i - 1][0] + k * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + k * (pts[i][1] - pts[i - 1][1])]; }
+    goal -= l;
+  }
+  return pts[pts.length - 1];
+}
+function buildMap() {
+  const all = SEGS.flatMap((s, i) => i ? s.pts.slice(1) : s.pts);
+  const d = "M" + all.map(p => p.join(",")).join(" L");
+  const lab = [[885, 175, "S1"], [655, 275, "S2"], [660, 700, "S3"], [760, 885, "S4"], [470, 830, "S5"], [250, 750, "S6"], [530, 505, "S7"], [1250, 360, "S8"]];
+  $("trackMap").innerHTML =
+    `<path d="${d}" fill="none" stroke="#2c3f63" stroke-width="46" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<path d="${d}" fill="none" stroke="#e8743b" stroke-width="5" stroke-linejoin="round"/>` +
+    `<rect x="640" y="485" width="160" height="70" fill="#9aa8bf" opacity=".25" transform="rotate(-6 720 520)"/>` +
+    `<text x="805" y="600" fill="#9aa8bf" font-size="26">overpass</text>` +
+    `<line x1="990" y1="200" x2="990" y2="276" stroke="#3ddc84" stroke-width="8"/>` +
+    `<text x="1005" y="190" fill="#3ddc84" font-size="26">lap bar</text>` +
+    lab.map(([x, y, s]) => `<text x="${x}" y="${y}" fill="#e8edf5" font-size="30" font-weight="600">${s}</text>`).join("") +
+    `<g id="carDot"><circle r="22" fill="#6fa8ff" stroke="#ffffff" stroke-width="5"/><text y="9" text-anchor="middle" fill="#0b1424" font-size="24" font-weight="700">1</text></g>`;
+  placeCar(SEGS[0].pts[0]);
+}
+function placeCar(p) { const g = $("carDot"); if (g) g.setAttribute("transform", `translate(${p[0]},${p[1]})`); }
+function mapHeading(d) {
+  if (d.yaw === undefined) return null;
+  const y = d.yaw * ($("flipYaw").checked ? -1 : 1);
+  if (mapState.yaw0 === null) mapState.yaw0 = y;
+  return y - mapState.yaw0;
+}
+function mapOnBar(now) {
+  if (!last || last.yaw === undefined) return;
+  // detections alternate each lap: lap bar (S1), then the overpass (S3), then the lap bar again
+  if (mapState.lapStart !== null && !mapState.overpassSeen) {
+    mapState.overpassSeen = true;
+    if (mapState.seg < 2) mapAdvance(now, 2);
+    mapState.seg = 2;
+    mapState.segStart = now - OVERPASS_F * mapState.durs[2];   // put the dot under the overpass
+    return;
+  }
+  if (mapState.lapStart !== null) {
+    mapAdvance(now, 0);
+    const lapMs = now - mapState.lapStart;
+    if (lapMs > 1500) {
+      mapState.lastLap = lapMs; mapState.laps++; $("mapLaps").textContent = mapState.laps;
+      bestLap = bestLap === null ? lapMs : Math.min(bestLap, lapMs);
+      $("lapBig").textContent = mapState.laps;
+      $("lapLastBest").textContent = (lapMs / 1000).toFixed(2) + " s / " + (bestLap / 1000).toFixed(2) + " s";
+    }
+  }
+  mapState.lapStart = now; mapState.seg = 0; mapState.segStart = now; mapState.overpassSeen = false;
+  mapState.yaw0 = last.yaw * ($("flipYaw").checked ? -1 : 1);   // re-zero heading at the bar (removes gyro drift)
+}
+function mapAdvance(now, to) {
+  while (mapState.seg !== to) {
+    mapState.durs[mapState.seg] = 0.5 * mapState.durs[mapState.seg] + 0.5 * Math.max(300, now - mapState.segStart);
+    mapState.seg = (mapState.seg + 1) % 8; mapState.segStart = now;
+    if (mapState.seg === 0) break;
+  }
+}
+function mapUpdate(now, d) {
+  const h = mapHeading(d);
+  if (h === null) return;
+  const s = mapState.seg;
+  // move to the next section when the heading says the turn has started or finished
+  const next = [h > 20, h > 70, h < 70, h < 20, h < -20, h < -160, h > -160, h > -20];
+  if (next[s] && now - mapState.segStart > 250) mapAdvance(now, (s + 1) % 8);
+  const seg = SEGS[mapState.seg];
+  let f;
+  if (seg.turn) f = (h - SEG_H0[mapState.seg]) / seg.turn;
+  else f = (now - mapState.segStart) / mapState.durs[mapState.seg];
+  placeCar(along(seg.pts, Math.min(0.97, Math.max(0, f))));
+  $("mapSec").textContent = seg.name;
+  const cur = mapState.lapStart === null ? "-" : ((now - mapState.lapStart) / 1000).toFixed(1) + " s";
+  $("mapTimes").textContent = cur + " / " + (mapState.lastLap ? (mapState.lastLap / 1000).toFixed(2) + " s" : "-");
+  $("mapTag").innerHTML = mapState.lapStart === null ? tag("WAITING FOR LAP BAR", "warn") : tag("TRACKING", "ok");
+}
+
+// ---------- drawing ----------
+function fitCanvas(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (!c.dataset.h) c.dataset.h = c.getAttribute("height");
+  const h = c.dataset.h | 0;
+  if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(h * dpr); c.style.height = h + "px"; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, h];
+}
+// On this car the IMU's X axis points across the car and Y points along it.
+function tiltFromAcc(acc) {
+  const [ax, ay, az] = acc;
+  const p = deg(Math.atan2(ax, Math.hypot(ay, az))) * ($("flipPitch").checked ? -1 : 1);
+  const r = deg(Math.atan2(ay, Math.hypot(ax, az))) * ($("flipRoll").checked ? -1 : 1);
+  return [p, r];
+}
+// Jeep-style inclinometer: side view of the car for pitch, rear view for roll.
+function drawDial(g, cx, cy, R, angle, label, drawCar, dir) {
+  g.save(); g.translate(cx, cy);
+  g.fillStyle = "#0b1424"; g.beginPath(); g.arc(0, 0, R, 0, 7); g.fill();
+  // zones on the top arc, -45..+45 degrees, with words on the scale
+  const zone = (a0, a1, col) => { g.strokeStyle = col; g.lineWidth = 7; g.beginPath();
+    g.arc(0, 0, R - 5, (a0 - 90) * Math.PI / 180, (a1 - 90) * Math.PI / 180); g.stroke(); };
+  zone(-15, 15, "#3ddc84"); zone(15, 30, "#ffc83d"); zone(-30, -15, "#ffc83d"); zone(30, 45, "#ff5d5d"); zone(-45, -30, "#ff5d5d");
+  g.strokeStyle = "#9aa8bf"; g.fillStyle = "#9aa8bf"; g.font = "10px Segoe UI"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let a = -45; a <= 45; a += 5) {
+    const rad = (a - 90) * Math.PI / 180, long = a % 15 === 0;
+    g.lineWidth = long ? 2 : 1; g.beginPath();
+    g.moveTo(Math.cos(rad) * (R - 10), Math.sin(rad) * (R - 10)); g.lineTo(Math.cos(rad) * (R - (long ? 20 : 15)), Math.sin(rad) * (R - (long ? 20 : 15))); g.stroke();
+    if (long && a !== 0) g.fillText(Math.abs(a), Math.cos(rad) * (R - 30), Math.sin(rad) * (R - 30));
+  }
+  // fixed horizon line
+  g.strokeStyle = "#2c3f63"; g.lineWidth = 1; g.beginPath(); g.moveTo(-R + 8, 0); g.lineTo(R - 8, 0); g.stroke();
+  // car + pointer rotate with the angle
+  const a = Math.max(-60, Math.min(60, angle || 0));
+  g.save(); g.rotate(dir * a * Math.PI / 180);
+  g.strokeStyle = "#ffffff"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, -R + 8); g.lineTo(0, -R + 26); g.stroke();
+  drawCar(g, R);
+  g.restore();
+  g.strokeStyle = "#2c3f63"; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, R, 0, 7); g.stroke();
+  g.fillStyle = "#e8edf5"; g.font = "600 18px Segoe UI";
+  g.fillText((angle === null ? "-" : (angle > 0 ? "+" : "") + angle.toFixed(1)) + "°", 0, R * 0.55);
+  g.fillStyle = "#9aa8bf"; g.font = "11px Segoe UI"; g.fillText(label, 0, R * 0.78);
+  g.restore();
+}
+function carSide(g, R) {          // side view, nose to the right
+  const s = R / 70;
+  g.fillStyle = "#6fa8ff"; g.strokeStyle = "#cfe0ff"; g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(-42 * s, 2 * s); g.lineTo(-42 * s, -10 * s); g.lineTo(-24 * s, -12 * s); g.lineTo(-12 * s, -24 * s);
+  g.lineTo(14 * s, -24 * s); g.lineTo(26 * s, -12 * s); g.lineTo(42 * s, -8 * s); g.lineTo(44 * s, 2 * s); g.closePath();
+  g.fill(); g.stroke();
+  g.fillStyle = "#0b1424"; g.fillRect(-8 * s, -21 * s, 18 * s, 8 * s);
+  g.fillStyle = "#e8edf5"; [-26, 26].forEach(x => { g.beginPath(); g.arc(x * s, 4 * s, 8 * s, 0, 7); g.fill(); });
+  g.fillStyle = "#0b1424"; [-26, 26].forEach(x => { g.beginPath(); g.arc(x * s, 4 * s, 3 * s, 0, 7); g.fill(); });
+  g.fillStyle = "#ffc83d"; g.font = `600 ${Math.round(9 * s)}px Segoe UI`; g.textAlign = "center"; g.fillText("NOSE", 34 * s, -18 * s);
+}
+function carRear(g, R) {          // rear view, right side of the car on the right
+  const s = R / 70;
+  g.fillStyle = "#6fa8ff"; g.strokeStyle = "#cfe0ff"; g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(-32 * s, 2 * s); g.lineTo(-32 * s, -12 * s); g.lineTo(-20 * s, -28 * s); g.lineTo(20 * s, -28 * s);
+  g.lineTo(32 * s, -12 * s); g.lineTo(32 * s, 2 * s); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = "#0b1424"; g.fillRect(-16 * s, -25 * s, 32 * s, 9 * s);
+  g.fillStyle = "#e8edf5"; [-24, 24].forEach(x => g.fillRect((x - 6) * s, 0, 12 * s, 12 * s));
+  g.fillStyle = "#ffc83d"; g.font = `600 ${Math.round(9 * s)}px Segoe UI`; g.textAlign = "center";
+  g.fillText("L", -24 * s, -6 * s); g.fillText("R", 24 * s, -6 * s);
+}
+function drawIncl(pitch, roll) {
+  const [g, w, h] = fitCanvas($("incl"));
+  g.clearRect(0, 0, w, h);
+  const R = Math.min(w / 4 - 6, h / 2 - 4);
+  // nose up = dial turns counter-clockwise (nose rises on the right); right side down = clockwise
+  drawDial(g, w / 4, h / 2, R, pitch, "PITCH (side view)", carSide, -1);
+  drawDial(g, 3 * w / 4, h / 2, R, roll, "ROLL (rear view)", carRear, 1);
+}
+function drawCompass(yaw) {
+  const [g, w, h] = fitCanvas($("compass"));
+  g.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h / 2, r = h / 2 - 10;
+  g.strokeStyle = "#2c3f63"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, r, 0, 7); g.stroke();
+  g.fillStyle = "#9aa8bf"; g.font = "11px Segoe UI"; g.textAlign = "center"; g.textBaseline = "middle";
+  [["0", 0], ["-90 R", 90], ["180", 180], ["+90 L", 270]].forEach(([t, a]) => {
+    const rad = a * Math.PI / 180; g.fillText(t, cx + Math.sin(rad) * (r - 12), cy - Math.cos(rad) * (r - 12));
+  });
+  if (yaw !== null) {
+    const rad = -yaw * Math.PI / 180; // positive gyro Z = left turn (counter-clockwise)
+    g.save(); g.translate(cx, cy); g.rotate(rad);
+    g.fillStyle = "#6fa8ff"; g.beginPath(); g.moveTo(0, -(r - 22)); g.lineTo(10, 10); g.lineTo(0, 3); g.lineTo(-10, 10); g.closePath(); g.fill();
+    g.restore();
+  }
+}
+function drawChart() {
+  const [g, w, h] = fitCanvas($("chart"));
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = "#24365a"; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(0, i * h / 4); g.lineTo(w, i * h / 4); g.stroke(); }
+  if (hist.length < 2) return;
+  const t1 = hist[hist.length - 1].t, x = t => w - (t1 - t) / 30000 * w;
+  const series = [
+    { key: "tof", min: 0, max: 1300, color: "#6fa8ff", dash: [], width: 2 },
+    { key: "gz", min: -200, max: 200, color: "#ffc83d", dash: [6, 4], width: 2 },
+    { key: "ay", min: -2, max: 2, color: "#ffffff", dash: [2, 3], width: 2 },
+  ];
+  for (const s of series) {
+    g.strokeStyle = s.color; g.setLineDash(s.dash); g.lineWidth = s.width; g.beginPath();
+    let started = false;
+    for (const p of hist) {
+      const v = p[s.key]; if (v === null || v === undefined) { started = false; continue; }
+      const y = h - (Math.max(s.min, Math.min(s.max, v)) - s.min) / (s.max - s.min) * h;
+      if (!started) { g.moveTo(x(p.t), y); started = true; } else g.lineTo(x(p.t), y);
+    }
+    g.stroke();
+  }
+  g.setLineDash([]);
+}
+
+// ---------- buttons ----------
+$("btnConnect").onclick = () => connect("usb");
+$("btnRadio").onclick = () => connect("radio");
+let bridge = null;
+$("btnBridge").onclick = () => {
+  if (bridge) { if (training) { askMode("STOP"); } bridge.close(); bridge = null; endTraining(); $("btnBridge").textContent = "Connect via bridge"; setConn("NOT CONNECTED", "off"); log("Bridge closed."); return; }
+  if (location.host !== "localhost:8766") { window.location = "http://localhost:8766/"; return; }   // the bridge serves its own copy
+  stopDemo();
+  mode = "radio";
+  bridge = new EventSource("/stream");
+  $("btnBridge").textContent = "Disconnect bridge";
+  $("lkMode").textContent = "Wireless via bridge (Start_Bridge.bat)";
+  setConn("CONNECTING TO BRIDGE", "warn");
+  bridge.onmessage = e => {
+    if (e.data.startsWith("BRIDGE:")) { log("Bridge connected on " + e.data.slice(7) + ". Waiting for the car..."); setConn("WAITING FOR CAR", "warn"); return; }
+    handleLine(e.data);
+  };
+  bridge.onerror = () => { log("Can't reach the bridge. Is Start_Bridge.bat running? (It retries by itself.)"); setConn("NO BRIDGE", "bad"); };
+  ["btnLevel", "btnYaw", "btnRec"].forEach(b => $(b).disabled = false);
+};
+$("btnDisconnect").onclick = disconnect;
+$("btnLevel").onclick = () => {
+  if (!last || !last.acc) return;
+  const [ax, ay, az] = last.acc;
+  levelRef = [mode === "radio" && car.pitch !== undefined ? car.pitch * ($("flipPitch").checked ? -1 : 1) : tiltS.p, tiltS.r];
+  log("Level set.");
+};
+$("btnYaw").onclick = () => { if (last && last.yaw !== undefined) { yawZero = last.yaw; laps = 0; $("laps").textContent = 0; log("Direction and lap count zeroed."); } };
+$("btnRec").onclick = () => {
+  if (!recording) {
+    recRows = []; recording = true; recStart = Date.now(); $("btnRec").textContent = "Stop & save CSV"; log("Recording started."); tickRec();
+  } else {
+    recording = false; $("btnRec").textContent = "Start recording";
+    $("recTimer").className = "tag off"; $("recTimer").textContent = "SAVED " + hms(Date.now() - recStart) + ", " + recRows.length + " samples";
+    const head = "pc_time,car_ms,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_corrected_dps,yaw_deg,yaw_car_deg,tof_mm,tof_status,cell_v,soc_pct,crate_pct_h,batt_pin_v,track_v,button,drive_mode,throttle";
+    const blob = new Blob([head + "\n" + recRows.map(r => r.join(",")).join("\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + "_MSR_Car1_sensors.csv";
+    a.click();
+    log("Saved " + recRows.length + " samples to your Downloads folder.");
+  }
+};
+
+// ---------- demo mode ----------
+function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; $("btnDemo").textContent = "Demo (no car)"; } }
+$("btnDemo").onclick = () => {
+  if (demoTimer) { stopDemo(); setConn("NOT CONNECTED", "off"); ["btnLevel", "btnYaw", "btnRec"].forEach(b => $(b).disabled = true); return; }
+  if (port) return;
+  $("btnDemo").textContent = "Stop demo";
+  demoTimer = setInterval(() => {}, 1000);
+  onInfo({ i2c: ["0x29", "0x36", "0x69"], imu: true, gauge: true, tof: true, sd: true, sd_gb: 31.9, gbias: [0, 0, 0] });
+  ["btnLevel", "btnYaw", "btnRec"].forEach(b => $(b).disabled = false);
+  let k = 0, yaw = 0, soc = 80;
+  clearInterval(demoTimer);
+  demoTimer = setInterval(() => {
+    k++; const t = k / 10;
+    // one demo lap = 12 s: section times (s) and yaw rates (deg/s, left +) follow Appendix J
+    const plan = [[1.5, 0], [1, 90], [2, 0], [1, -90], [2, 0], [1.5, -120], [1.5, 0], [1.5, 120]];
+    let tl = t % 12, gz = 0, inS3 = false, atBar = tl < 0.2;
+    for (let i = 0; i < 8; i++) { if (tl < plan[i][0]) { gz = plan[i][1]; inS3 = i === 2 && Math.abs(tl - 1) < 0.15; break; } tl -= plan[i][0]; }
+    yaw += gz * 0.1;
+    soc -= 0.002;
+    const lapBar = atBar || inS3;
+    onSample({ t: k * 100, acc: [0.02 * Math.sin(t), gz / 400, 1], gyr: [0, 0, gz], yaw,
+      tof_mm: lapBar ? 80 : 1100 + Math.round(40 * Math.random()), tof_st: 0, cell_v: 3.6 + soc / 200, soc, crate: -12.5, batt_v: 3.6 + soc / 200,
+      track_v: 12.1, btn: 0, mem: 2000000 });
+  }, 100);
+};
+
+window.addEventListener("resize", () => { drawChart(); });
+if (!("serial" in navigator)) log("This browser has no Web Serial. Use Microsoft Edge or Google Chrome to connect to the car. Demo still works.");
+else log("Ready. Plug in the car, then press Connect and pick the USB-Enhanced-SERIAL CH9102 (COM3) port.");
+buildMap(); drawIncl(null, null); drawBattery(0, { mins: null, charging: false }); drawCompass(null); drawChart();
+</script>
+</body>
+</html>

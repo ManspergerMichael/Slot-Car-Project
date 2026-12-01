@@ -30,6 +30,7 @@ class Learner:
         self.ceiling = ceiling
         self.value = [base] * N
         self.limit = [1.0] * N       # never again at or above this
+        self.manual = [False] * N
         self.events = 0
         self.last_event = ""
         self._group = 0
@@ -51,15 +52,30 @@ class Learner:
             self.base = base
             self.reset()
 
-    def _max(self, s):
-        m = min(self.ceiling, self.limit[s])
-        return min(m, self.base) if s in (S7B, S8) else m
+    def set_section_throttle(self, section, throttle, safety_cap):
+        if not isinstance(section, int) or not 0 <= section < N:
+            raise ValueError("section")
+        if not 0.0 <= safety_cap <= 1.0 or not 0.0 <= throttle <= safety_cap:
+            raise ValueError("throttle exceeds safety cap")
+        if abs(self.value[section] - throttle) > 1e-6 or not self.manual[section]:
+            self.value[section] = throttle
+            self.manual[section] = True
+            self.dirty = True
 
-    def throttle(self, section):
-        """Position unknown: the lowest learned value or the base, whichever is lower."""
+    def max_throttle(self, section):
+        m = min(self.ceiling, self.limit[section])
+        return min(m, self.base) if section in (S7B, S8) else m
+
+    def throttle(self, section, unknown_throttle=None):
+        """Use the supplied throttle when position is unknown, or the slowest learned value."""
         if section is None:
+            if unknown_throttle is not None:
+                return unknown_throttle
             return min(min(self.value), self.base)
-        return max(0.0, min(self.value[section], self._max(section), self.ceiling))
+        if self.manual[section]:
+            # Manual values bypass learning ceilings; VehicleController still applies runtime safety.
+            return max(0.0, min(self.value[section], 1.0))
+        return max(0.0, min(self.value[section], self.max_throttle(section), self.ceiling))
 
     def _lower(self, section, why):
         self.events += 1
@@ -111,7 +127,7 @@ class Learner:
             return
         self._good = 0
         for s in GROUPS[self._group]:
-            up = min(self.value[s] + STEP, self._max(s))
+            up = min(self.value[s] + STEP, self.max_throttle(s))
             if up > self.value[s]:
                 self.value[s] = up
                 self.dirty = True
@@ -119,15 +135,20 @@ class Learner:
 
     def pack(self):
         return {"b": round(self.base, 3), "c": round(self.ceiling, 3),
-                "v": [round(x, 3) for x in self.value], "l": [round(x, 3) for x in self.limit]}
+                "v": [round(x, 3) for x in self.value], "l": [round(x, 3) for x in self.limit],
+                "m": [1 if x else 0 for x in self.manual]}
 
     def load(self, d):
         try:
             b, c, v, l = float(d["b"]), float(d["c"]), [float(x) for x in d["v"]], [float(x) for x in d["l"]]
-            if len(v) != N or len(l) != N or not all(0.0 <= x <= 1.0 for x in v + l + [b, c]):
+            manual = d.get("m", [0] * N)
+            if (len(v) != N or len(l) != N or len(manual) != N
+                    or not all(x in (0, 1, False, True) for x in manual)
+                    or not all(0.0 <= x <= 1.0 for x in v + l + [b, c])):
                 return False
         except (KeyError, TypeError, ValueError):
             return False
         self.base, self.ceiling, self.value, self.limit = b, c, v, l
+        self.manual = [bool(x) for x in manual]
         self.dirty = False
         return True

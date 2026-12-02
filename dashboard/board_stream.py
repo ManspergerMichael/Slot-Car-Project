@@ -1,31 +1,38 @@
-# board_stream.py - MSR Car 1 sensor stream for the laptop dashboard.
-# The dashboard pastes this into the car's MicroPython REPL and runs it in RAM.
-# Nothing is written to the car's flash. Press reset (or Ctrl-C) to stop it.
-# Motor driver inputs are held low (coast) the whole time.
+"""Stream MSR Car 1 sensor readings to the laptop dashboard over USB.
+
+The dashboard pastes this script into the car's MicroPython REPL. It runs in
+RAM only; reset the board or press Ctrl-C in the REPL to stop the stream.
+The motor-driver inputs stay low, so this script does not drive the motor.
+"""
 import time, math, json, gc, struct
 
 from machine import Pin, I2C, ADC
 
+# Keep both motor-driver inputs low (coast) throughout sensor monitoring.
 IN1 = Pin(27, Pin.OUT, value=0)            # DRV8871 IN1, held low
 IN2 = Pin(33, Pin.OUT, value=0)            # DRV8871 IN2, held low
 Pin(2, Pin.OUT, value=1)                   # Feather V2: power to STEMMA QT + NeoPixel
 time.sleep_ms(100)
+# Discover connected I2C devices once; later initialization uses these addresses.
 i2c = I2C(0, scl=Pin(20), sda=Pin(22), freq=400000)
 found = i2c.scan()
 
 def s16be(b, i):
+    """Decode a signed 16-bit, big-endian value starting at byte index i."""
     v = b[i] << 8 | b[i + 1]
     return v - 65536 if v > 32767 else v
 
 def s16le(b, i):
+    """Decode a signed 16-bit, little-endian value starting at byte index i."""
     v = b[i + 1] << 8 | b[i]
     return v - 65536 if v > 32767 else v
 
-# ---------------- ICM-20948 (0x69) ----------------
+# ---------------- ICM-20948 inertial sensor (0x69) ----------------
 IMU = 0x69
 imu_ok = IMU in found
 if imu_ok:
     try:
+        # Select register banks and wake the chip with its gyroscope enabled.
         i2c.writeto_mem(IMU, 0x7F, b"\x00")   # register bank 0
         i2c.writeto_mem(IMU, 0x06, b"\x01")   # PWR_MGMT_1: wake, auto clock
         i2c.writeto_mem(IMU, 0x07, b"\x00")   # PWR_MGMT_2: accel + gyro on
@@ -37,12 +44,13 @@ if imu_ok:
     except OSError:
         imu_ok = False
 
-# ---------------- MAX17048 fuel gauge (0x36) ----------------
+# ---------------- MAX17048 battery fuel gauge (0x36) ----------------
 GAUGE = 0x36
 gauge_ok = GAUGE in found
 
-# ---------------- VL53L4CD time of flight (0x29) ----------------
+# ---------------- VL53L4CD time-of-flight distance sensor (0x29) ----------------
 TOF = 0x29
+# ST ULD's default configuration bytes for registers 0x2D through 0x87.
 TOF_CFG = bytes((
     0x12, 0x00, 0x00, 0x11, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
     0x00, 0xff, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x0b, 0x00, 0x00, 0x02, 0x14, 0x21,
@@ -53,12 +61,15 @@ TOF_CFG = bytes((
 TOF_STATUS = (255, 255, 255, 5, 2, 4, 1, 7, 3, 0, 255, 255, 9, 13, 255, 255, 255, 255, 10, 6, 255, 255, 11, 12)
 
 def tw(reg, data):
+    """Write bytes to a 16-bit-addressed time-of-flight sensor register."""
     i2c.writeto_mem(TOF, reg, data, addrsize=16)
 
 def tr(reg, n):
+    """Read n bytes from a 16-bit-addressed time-of-flight sensor register."""
     return i2c.readfrom_mem(TOF, reg, n, addrsize=16)
 
 def tof_ready():
+    """Return whether the sensor's data-ready flag matches its active polarity."""
     pol = 0 if (tr(0x0030, 1)[0] & 0x10) else 1
     return (tr(0x0031, 1)[0] & 1) == pol
 
@@ -82,7 +93,7 @@ if TOF in found:
         tw(0x0008, b"\x09")                    # VHV config
         tw(0x000B, b"\x00")
         tw(0x0024, bytes((5, 0)))
-        # timing budget 33 ms, continuous (port of ST ULD SetRangeTiming(33, 0))
+        # Convert the 33 ms timing budget into the sensor's encoded timeout values.
         osc = int.from_bytes(tr(0x0006, 2), "big")
         macro = int(2304 * (1073741824.0 / osc)) >> 6
         tb = (33000 - 2500) << 12
@@ -103,6 +114,7 @@ if TOF in found:
 tof_mm = None
 tof_st = None
 def tof_read():
+    """Refresh the latest distance (mm) and decoded range status when ready."""
     global tof_mm, tof_st
     if not tof_ok:
         return
@@ -115,8 +127,9 @@ def tof_read():
     except OSError:
         pass
 
-# ---------------- analog ----------------
+# ---------------- analog inputs and button ----------------
 def adc(p):
+    """Create an ADC input using the board's wide input attenuation range."""
     a = ADC(Pin(p))
     a.atten(ADC.ATTN_11DB)
     return a
@@ -125,9 +138,10 @@ a_track, a_batt = adc(34), adc(35)
 button = Pin(38, Pin.IN)
 
 def volts(a, n=4):
+    """Return the average of n ADC readings in volts."""
     return sum(a.read_uv() for _ in range(n)) / n / 1e6
 
-# ---------------- SD card presence (no mount, no writes) ----------------
+# ---------------- SD card presence check (no mount or writes) ----------------
 sd_ok = False
 try:
     import sys
@@ -143,7 +157,8 @@ try:
 except Exception:
     sd_gb = 0
 
-# gyro bias: average 50 samples with the car still (about 0.5 s)
+# Estimate stationary gyro offsets so subsequent angular-rate readings start
+# near zero. The car should remain still during these 50 samples (about 0.5 s).
 gbias = [0.0, 0.0, 0.0]
 if imu_ok:
     try:
@@ -155,12 +170,15 @@ if imu_ok:
     except OSError:
         pass
 
+# Send one startup record describing detected hardware and calibration.
 info = json.dumps({"gbias": [round(g, 2) for g in gbias],"i2c": ["0x%02x" % a for a in found], "imu": imu_ok,
                           "gauge": gauge_ok, "tof": tof_ok, "tof_err": tof_err,
                           "sd": sd_ok, "sd_gb": round(sd_gb, 1), "link": "usb"})
 print("I:" + info)
 
-# ---------------- stream ----------------
+# ---------------- periodic telemetry stream ----------------
+# Every record starts with "D:" and contains JSON for the dashboard parser.
+# The loop maintains an approximately 100 ms period, including sensor reads.
 PERIOD_MS = 100
 yaw = 0.0
 last = time.ticks_ms()
@@ -172,11 +190,14 @@ while True:
     d = {"t": t}
     if imu_ok:
         try:
+            # Acceleration is in g; angular rate is in degrees/second.
             b = i2c.readfrom_mem(IMU, 0x2D, 12)
             ax, ay, az = s16be(b, 0) / 16384, s16be(b, 2) / 16384, s16be(b, 4) / 16384
             gx = s16be(b, 6) / 16.4 - gbias[0]
             gy = s16be(b, 8) / 16.4 - gbias[1]
             gz = s16be(b, 10) / 16.4 - gbias[2]
+            # Reorient the upside-down sensor axes into car coordinates:
+            # forward, left, up; integrate corrected vertical rate for yaw.
             ax, ay, az = ay, ax, -az          # upside-down chip -> car frame (forward, left, up)
             gx, gy, gz = gy, gx, -gz
             yaw += gz * dt
@@ -187,6 +208,7 @@ while True:
             d["imu_err"] = 1
     if gauge_ok and n % 5 == 0:
         try:
+            # Poll the battery gauge every fifth record to reduce I2C traffic.
             v = i2c.readfrom_mem(GAUGE, 0x02, 2)
             s = i2c.readfrom_mem(GAUGE, 0x04, 2)
             c = i2c.readfrom_mem(GAUGE, 0x16, 2)
@@ -202,6 +224,7 @@ while True:
     d["batt_v"] = round(volts(a_batt) * 2, 2)
     d["btn"] = 1 - button.value()
     if n % 10 == 0:
+        # Reclaim temporary JSON/read buffers periodically and report free RAM.
         gc.collect()
         d["mem"] = gc.mem_free()
     print("D:" + json.dumps(d))

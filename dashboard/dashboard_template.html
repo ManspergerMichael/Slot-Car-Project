@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MSR Car Dashboard</title>
+<!-- Shared theme and responsive layout for the dashboard's cards and controls. -->
 <style>
   :root {
     --bg: #0f1a2e; --panel: #17243d; --panel2: #1d2d4b; --line: #2c3f63;
@@ -44,6 +45,7 @@
 </head>
 <body>
 <header>
+  <!-- Connection and calibration actions; drive controls live in the first card. -->
   <h1>MSR Car 1 &middot; Live Sensors</h1>
   <button id="btnConnect" class="primary">Connect to car (USB)</button>
   <button id="btnRadio" class="primary">Connect via receiver (wireless)</button>
@@ -58,6 +60,7 @@
 </header>
 
 <main>
+  <!-- Vehicle controls and the status panels populated from car telemetry. -->
   <section class="card wide" id="thrCard">
     <h2>Drive mode <span id="thrMode"><span class="tag off">UNKNOWN</span></span></h2>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -209,10 +212,13 @@
   </section>
 </main>
 
+<!-- These source blocks are replaced by build_dashboard.py with the MicroPython
+     car and receiver programs; the browser sends the selected one over serial. -->
 <script id="boardCode" type="text/plain">__BOARD_CODE__</script>
 <script id="receiverCode" type="text/plain">__RECEIVER_CODE__</script>
 <script>
 "use strict";
+// Shared DOM, embedded programs, and connection/sample state for the page.
 const $ = id => document.getElementById(id);
 const code = id => $(id).textContent.replace(/^\n/, "");
 const BOARD_CODE = code("boardCode"), RECEIVER_CODE = code("receiverCode");
@@ -242,8 +248,11 @@ function setConn(text, cls) { $("conn").innerHTML = tag(text, cls); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const enc = new TextEncoder();
 
+// Write a string to the currently selected serial connection.
 async function send(str) { await writer.write(enc.encode(str)); }
 
+// Open a USB serial port, interrupt any REPL program, and paste in the selected
+// car or receiver program. The same port then carries telemetry back to the page.
 async function connect(which = "usb") {
   if (!("serial" in navigator)) {
     alert("This browser can't open serial ports. Open this file in Microsoft Edge or Google Chrome.");
@@ -304,6 +313,7 @@ async function readLoop() {
   }
 }
 
+// Route the line-oriented protocol by prefix: telemetry, status, link, or update.
 function handleLine(line) {
   if (line.startsWith("D:")) {
     try { onSample(JSON.parse(line.slice(2))); } catch (e) {}
@@ -336,6 +346,7 @@ async function disconnect(keepRunning = false) {
   log(mode === "radio" ? "Disconnected from the receiver (the car keeps sending until you reset it)." : "Disconnected. The sensor program on the car was stopped.");
 }
 
+// Render receiver link statistics and startup hardware information.
 function onLink(l) {
   lastLinkAt = performance.now();
   $("lkPps").textContent = l.pps;
@@ -367,6 +378,8 @@ function onInfo(d) {
 const fmt = (v, dp = 1) => (v === undefined || v === null || isNaN(v)) ? "-" : Number(v).toFixed(dp);
 const deg = r => r * 180 / Math.PI;
 
+// Apply each telemetry sample to the dashboard: sensors, estimates, map, chart,
+// and (when enabled) the CSV recording buffer.
 function onSample(d) {
   // carry slow fields forward (battery is sent every 5th sample)
   if (last) for (const k of ["cell_v", "soc", "crate", "mem"]) if (d[k] === undefined) d[k] = last[k];
@@ -458,7 +471,7 @@ function onSample(d) {
     d.tof_mm ?? "", d.tof_st ?? "", d.cell_v ?? "", d.soc ?? "", d.crate ?? "", d.batt_v, d.track_v, d.btn, car.mode, car.thr]);
 }
 
-// ---------- drive modes ----------
+// ---------- drive modes and learned-throttle controls ----------
 let car = { mode: "", thr: 0, t: 0 }, training = false, trainTimer = null, want = null, wantTimer = null;
 const MODE_OF = { LEARN: "learn", RACE: "race", AUTO: "auto", TRAIN: "training", LIMP: "limp", STOP: "stop" };
 function linkOpen() { return !!bridge || !!(writer && mode === "radio"); }
@@ -601,6 +614,7 @@ $("thrMax").onchange = () => { const m = Math.max(5, Math.min(100, parseInt($("t
 document.addEventListener("keydown", e => { if (e.code === "Space" && !(e.target.tagName === "INPUT" && e.target.type === "number")) { e.preventDefault(); askMode("STOP"); } });
 
 // ---------- radio update ----------
+// Files are hashed, divided into acknowledged chunks, then installed by the car.
 const CHUNK = 96;
 let upWait = null, upCancel = false, upBusy = false;
 function onUpdateReply(r) {
@@ -718,7 +732,7 @@ function fixGyro(d) {
 
 let bestLap = null;
 
-// ---------- battery time estimate ----------
+// ---------- battery estimate and gauge drawing ----------
 let socHist = [];
 function batteryEstimate(now, soc, crate) {
   socHist.push([now, soc]);
@@ -773,6 +787,8 @@ function drawBattery(soc, est) {
 }
 
 // ---------- track map (Appendix J, Team 1 lane, image coordinates) ----------
+// Heading changes estimate turns; ToF detections anchor the estimate at the
+// lap bar and overpass. Section durations estimate progress along straights.
 const SEGS = [
   { name: "S1 start straight", turn: 0, pts: [[990, 238], [845, 238]] },
   { name: "S2 90\u00b0 left", turn: 90, pts: [[845, 238], [800, 244], [762, 262], [738, 296], [728, 340]] },
@@ -867,7 +883,8 @@ function mapUpdate(now, d) {
   $("mapTag").innerHTML = mapState.lapStart === null ? tag("WAITING FOR LAP BAR", "warn") : tag("TRACKING", "ok");
 }
 
-// ---------- drawing ----------
+// ---------- canvas drawing ----------
+// Each draw helper sizes its canvas for the display's pixel ratio before drawing.
 function fitCanvas(c) {
   const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   if (!c.dataset.h) c.dataset.h = c.getAttribute("height");
@@ -984,7 +1001,7 @@ function drawChart() {
   g.setLineDash([]);
 }
 
-// ---------- buttons ----------
+// ---------- user actions and transport selection ----------
 $("btnConnect").onclick = () => connect("usb");
 $("btnRadio").onclick = () => connect("radio");
 let bridge = null;
@@ -1028,7 +1045,8 @@ $("btnRec").onclick = () => {
   }
 };
 
-// ---------- demo mode ----------
+// ---------- synthetic demo telemetry ----------
+// Generate plausible sensor samples through the same onSample path as real data.
 function stopDemo() { if (demoTimer) { clearInterval(demoTimer); demoTimer = null; $("btnDemo").textContent = "Demo (no car)"; } }
 $("btnDemo").onclick = () => {
   if (demoTimer) { stopDemo(); setConn("NOT CONNECTED", "off"); ["btnLevel", "btnYaw", "btnRec"].forEach(b => $(b).disabled = true); return; }

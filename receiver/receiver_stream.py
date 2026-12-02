@@ -1,14 +1,18 @@
-# receiver_stream.py - MSR laptop receiver: radio (ESP-NOW) <-> USB serial. Saved as main.py on the receiver.
-# To the laptop:  D: sample   I: car info   S: car status   V: update reply   L: link quality   R: receiver info
-# From the laptop, one line each:
-#   STOP  AUTO  LIMP  TRAIN  LEARN  RACE  K (still watching)  LB:/LC: (learn base/limit)  LS:<section>:<percent> (section throttle)  LZ (forget)  T:0.250 (training throttle)  LP:0.38 (limp power)  AM:0.30 (automatic limit)
-#   U:<base64>  one update packet for the car
-# The car only listens to this receiver's radio address.
+"""Bridge ESP-NOW traffic between the car and the laptop dashboard.
+
+The receiver runs this program as main.py. It forwards telemetry over USB,
+relays dashboard commands to the paired car, and reports link quality.
+"""
+# Laptop commands: STOP/AUTO/LIMP/TRAIN/LEARN/RACE/K, LP/AM/LB/LC values,
+# LS section throttle, LZ reset learning, and U: base64-encoded update packets.
+# Laptop records: D: sample, I: car info, S: car status, V: update reply,
+# L: link quality, and R: receiver info.
 
 import time, json, struct, sys, select, binascii, network, espnow, neopixel
 from machine import Pin
 
-PKT = "<4sHI3h3hfHBHHhHHB"               # must match Common/telemetry.py
+# Keep the packed layout in sync with Common/telemetry.py on the car.
+PKT = "<4sHI3h3hfHBHHhHHB"
 PKT_LEN = struct.calcsize(PKT)
 CAR_MAC = bytes((0x8C, 0x94, 0xDF, 0x31, 0x39, 0xB8))
 WORDS = ("STOP", "AUTO", "LIMP", "TRAIN", "LEARN", "RACE", "K", "LZ")
@@ -17,6 +21,7 @@ Pin(2, Pin.OUT, value=1)
 np = neopixel.NeoPixel(Pin(0), 1)
 
 def wheel(h):
+    """Map a rotating hue to a dim RGB value for the receiver's status pixel."""
     h &= 255
     if h < 85:
         c = (255 - h * 3, h * 3, 0)
@@ -37,7 +42,7 @@ en.add_peer(CAR_MAC)
 print("R:" + json.dumps({"mac": ":".join("%02x" % b for b in sta.config("mac")), "v": 2}))
 
 def forward(line):
-    """Check one laptop line and send it to the car."""
+    """Validate a dashboard command and forward it to the car over ESP-NOW."""
     if line[:2] == "U:":
         en.send(CAR_MAC, b"MSRU" + binascii.a2b_base64(line[2:]), False)
     elif line[:3] == "LS:":
@@ -49,12 +54,14 @@ def forward(line):
 
 poll = select.poll()
 poll.register(sys.stdin, select.POLLIN)
+# Track sequence gaps and link timing while incrementally reading laptop commands.
 buf = ""
 got = lost = 0
 last_seq = None
 t_stat = t_ack = time.ticks_ms()
 t_rx = None
 while True:
+    # Receive car telemetry, convert binary samples into the dashboard's D: JSON.
     host, msg = en.recv(5)
     if msg and host == CAR_MAC:
         t_rx = time.ticks_ms()
@@ -79,6 +86,7 @@ while True:
             print("D:" + json.dumps(d))
         elif kind in (b"MSRS", b"MSRI", b"MSRV"):
             print({b"MSRS": "S:", b"MSRI": "I:", b"MSRV": "V:"}[kind] + msg[4:].decode())
+    # Consume complete newline-delimited commands without blocking radio reads.
     while poll.poll(0):
         ch = sys.stdin.read(1)
         if ch in (chr(10), chr(13)):
@@ -91,6 +99,7 @@ while True:
         elif len(buf) < 240:
             buf += ch
     now = time.ticks_ms()
+    # A recent car packet indicates a live link; flash both boards while linked.
     linked = t_rx is not None and time.ticks_diff(now, t_rx) < 1500
     np[0] = wheel(now // 12) if linked else (0, 0, 0)
     np.write()
@@ -101,6 +110,7 @@ while True:
         except OSError:
             pass
     if time.ticks_diff(now, t_stat) >= 1000:
+        # Report one-second packet counts, sequence loss, and received signal strength.
         try:
             rssi = en.peers_table[CAR_MAC][0] if linked else None
         except KeyError:

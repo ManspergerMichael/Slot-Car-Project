@@ -1,12 +1,29 @@
-# serial_bridge.ps1 - pass the receiver's USB serial lines to the dashboard over http://localhost:8766
-# Use it when the browser's serial port list is empty. No installs: it uses Windows' own .NET serial port.
-#   GET /stream         server-sent events, one "data:" line per serial line
-#   GET /               the dashboard page
-#   GET /send?c=...     one command for the receiver; needs the X-MSR header, so other web pages can't send any
-# Start it with Start_Bridge.bat, then press "Connect via bridge" in the dashboard. Close this window to stop.
+<#
+.SYNOPSIS
+Relays receiver USB serial traffic to the browser dashboard over localhost.
+
+.DESCRIPTION
+Use this bridge when the browser cannot access the receiver's serial port.
+It serves the dashboard at /, streams serial lines as server-sent events at
+/stream, and accepts dashboard commands at /send. The X-MSR header is required
+for /send requests. Closing this PowerShell process stops the bridge.
+
+.PARAMETER Port
+Receiver COM port. If omitted, the last enumerated Windows serial port is used.
+
+.PARAMETER HttpPort
+Local HTTP port used by the dashboard bridge (default 8766).
+
+.PARAMETER Page
+Dashboard HTML file to serve; defaults to MSR_Car_Dashboard.html beside this script.
+
+.EXAMPLE
+Start_Bridge.bat COM4
+#>
 param([string]$Port = "", [int]$HttpPort = 8766, [string]$Page = "")
 if ($Page -eq "") { $Page = Join-Path $PSScriptRoot "MSR_Car_Dashboard.html" }
 
+# Discover a receiver port unless the caller supplied one.
 if ($Port -eq "") {
     $ports = [System.IO.Ports.SerialPort]::GetPortNames()
     if ($ports.Count -eq 0) { Write-Host "No COM port found. Plug in the receiver and try again."; Read-Host "Press Enter to close"; exit 1 }
@@ -29,6 +46,7 @@ Start-Process "http://localhost:$HttpPort/"
 $pending = $http.BeginGetContext($null, $null)
 
 function Send-Text($res, [string]$text) {
+    # Write UTF-8 response/event text and flush it immediately to the browser.
     $b = $enc.GetBytes($text)
     $res.OutputStream.Write($b, 0, $b.Length)
     $res.OutputStream.Flush()
@@ -36,7 +54,7 @@ function Send-Text($res, [string]$text) {
 
 try {
     while ($true) {
-        # handle any new HTTP request without blocking the serial stream
+        # Handle one pending HTTP request without blocking serial input.
         if ($pending.IsCompleted) {
             $ctx = $http.EndGetContext($pending)
             $pending = $http.BeginGetContext($null, $null)
@@ -58,7 +76,7 @@ try {
                 try { Send-Text $res "MSR serial bridge on $Port. The dashboard reads /stream."; $res.Close() } catch {}
             }
         }
-        # pass serial lines to the dashboard
+        # Buffer serial bytes until newline-delimited records can be sent as SSE.
         $buf += $sp.ReadExisting()
         $out = ""
         while (($i = $buf.IndexOf("`n")) -ge 0) {
